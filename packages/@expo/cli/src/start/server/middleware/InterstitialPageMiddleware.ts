@@ -4,6 +4,7 @@ import { readFile } from 'fs/promises';
 import path from 'path';
 import resolveFrom from 'resolve-from';
 
+import { escapeHtml } from '../../../utils/html';
 import { disableResponseCache, ExpoMiddleware } from './ExpoMiddleware';
 import type { RuntimePlatform } from './resolvePlatform';
 import {
@@ -18,19 +19,6 @@ type ProjectVersion = {
   type: 'sdk' | 'runtime';
   version: string | null;
 };
-
-const debug = require('debug')(
-  'expo:start:server:middleware:interstitialPage'
-) as typeof console.log;
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
 
 export const LoadingEndpoint = '/_expo/loading';
 
@@ -108,9 +96,6 @@ export class InterstitialPageMiddleware extends ExpoMiddleware {
     assertRuntimePlatform(platform);
 
     const { appName, projectVersion } = await this._getProjectOptionsAsync(platform);
-    debug(
-      `Create loading page. (platform: ${platform}, appName: ${appName}, projectVersion: ${projectVersion.version}, type: ${projectVersion.type})`
-    );
     const content = await this._getPageAsync({ appName, projectVersion });
     res.end(content);
   }

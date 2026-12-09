@@ -6,7 +6,6 @@
 #import "EXExpoPerfMonitor.h"
 #import "EXDisabledRedBox.h"
 #import "EXVersionManagerObjC.h"
-#import "EXStatusBarManager.h"
 #import "EXTest.h"
 
 #import <string.h>
@@ -19,7 +18,6 @@
 #import <React/RCTLog.h>
 #import <React/RCTRedBox.h>
 #import <React/RCTPackagerConnection.h>
-#import <React/RCTModuleData.h>
 #import <React/RCTUtils.h>
 #import <React/RCTDataRequestHandler.h>
 #import <React/RCTFileRequestHandler.h>
@@ -208,7 +206,8 @@ RCT_EXTERN void EXRegisterScopedModule(Class, ...);
     // the return type
     RCTTriggerReloadCommandListeners(@"Dev menu - reload");
   } else if ([key isEqualToString:@"dev-remote-debug"]) {
-    [self _openJsInspector:bundleURL];
+    [RCTInspectorDevServerHelper openDebugger:bundleURL
+                             withErrorMessage:@"Failed to open debugger. Please check that the dev server is running and reload the app."];
   } else if ([key isEqualToString:@"dev-profiler"]) {
     devSettings.isProfilingEnabled = !devSettings.isProfilingEnabled;
   } else if ([key isEqualToString:@"dev-hmr"]) {
@@ -264,17 +263,6 @@ RCT_EXTERN void EXRegisterScopedModule(Class, ...);
 - (BOOL)_isDevModeEnabledForHost:(NSURL *)bundleURL
 {
   return ([RCTGetURLQueryParam(bundleURL, @"dev") boolValue] || _manifest.isDevelopmentMode);
-}
-
-- (void)_openJsInspector:(NSURL *)bundleURL
-{
-  NSInteger port = [[bundleURL port] integerValue] ?: RCT_METRO_PORT;
-  NSString *host = [bundleURL host] ?: @"localhost";
-  NSString *url =
-      [NSString stringWithFormat:@"http://%@:%lld/_expo/debugger?applicationId=%@", host, (long long)port, NSBundle.mainBundle.bundleIdentifier];
-  NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
-  request.HTTPMethod = @"PUT";
-  [[[NSURLSession sharedSession] dataTaskWithRequest:request] resume];
 }
 
 - (id<RCTTurboModule>)_moduleInstanceForHost:(id)host named:(NSString *)name

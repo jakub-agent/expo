@@ -8,10 +8,11 @@ import { env } from '../utils/env';
 import { CommandError } from '../utils/errors';
 import { findUpProjectRootOrAssert } from '../utils/findUp';
 import { learnMore } from '../utils/link';
-import { setNodeEnv, loadEnvFiles } from '../utils/nodeEnv';
+import { withProgramStatus } from '../utils/programStatus';
 import { joinWithCommasAnd } from '../utils/strings';
 import { applyPluginsAsync } from './applyPlugins';
 import { checkPackagesAsync } from './checkPackages';
+import { event } from './events';
 import { installExpoPackageAsync } from './installExpoPackage';
 import type { Options } from './resolveOptions';
 import { checkPackagesCompatibility } from './utils/checkPackagesCompatibility';
@@ -27,14 +28,12 @@ import { checkPackagesCompatibility } from './utils/checkPackagesCompatibility';
  */
 export async function installAsync(
   packages: string[],
-  options: Options & { projectRoot?: string },
+  options: Options & { projectRoot?: string; title?: string },
   packageManagerArguments: string[] = []
 ) {
-  setNodeEnv('development');
   // Locate the project root based on the process current working directory.
   // This enables users to run `npx expo install` from a subdirectory of the project.
   const projectRoot = options?.projectRoot ?? findUpProjectRootOrAssert(process.cwd());
-  loadEnvFiles(projectRoot);
 
   // Resolve the package manager used by the project, or based on the provided arguments.
   const packageManager = PackageManager.createForProject(projectRoot, {
@@ -100,6 +99,7 @@ export async function installPackagesAsync(
     fix,
     check,
     dev,
+    title,
   }: Options & {
     /**
      * List of packages to version, grouped by the type of dependency.
@@ -118,6 +118,7 @@ export async function installPackagesAsync(
      * @example ['--no-save']
      */
     packageManagerArguments: string[];
+    title?: string;
   }
 ): Promise<void> {
   // Read the project Expo config without plugins.
@@ -195,11 +196,19 @@ export async function installPackagesAsync(
     });
   }
 
-  if (dev) {
-    await packageManager.addDevAsync([...packageManagerArguments, ...versioning.packages]);
-  } else {
-    await packageManager.addAsync([...packageManagerArguments, ...versioning.packages]);
-  }
+  const done = event.span();
+  await withProgramStatus({ state: 'working', title, msg: 'Installing packages' }, async () => {
+    if (dev) {
+      await packageManager.addDevAsync([...packageManagerArguments, ...versioning.packages]);
+    } else {
+      await packageManager.addAsync([...packageManagerArguments, ...versioning.packages]);
+    }
+  });
+  done('done', {
+    packages: versioning.packages,
+    dev: !!dev,
+    packageManager: packageManager.name,
+  });
 
   await applyPluginsAsync(projectRoot, versioning.packages);
 }

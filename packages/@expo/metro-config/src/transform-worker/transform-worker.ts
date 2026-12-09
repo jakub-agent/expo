@@ -6,14 +6,14 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-import type { JsTransformerConfig, JsTransformOptions } from '@expo/metro/metro-transform-worker';
-import type { TransformResultDependency } from '@expo/metro/metro/DeltaBundler';
+import type { JsTransformOptions } from '@expo/metro/metro-transform-worker';
 import countLines from '@expo/metro/metro/lib/countLines';
-import { relative, dirname } from 'node:path';
+import { relative, dirname, resolve } from 'node:path';
 
 import type { ExpoJsOutput } from '../serializer/jsOutput';
 import { toPosixPath } from '../utils/filePath';
 import { getBrowserslistTargets } from './browserslist';
+import type { Dependency } from './collect-dependencies';
 import { wrapDevelopmentCSS } from './css';
 import {
   collectCssImports,
@@ -22,21 +22,17 @@ import {
   transformCssModuleWeb,
 } from './css-modules';
 import { parseEnvFile } from './dot-env-development';
+import { event, debugEvent } from './events';
 import * as worker from './metro-transform-worker';
 import { transformPostCssModule } from './postcss';
 import { compileSass, matchSass } from './sass';
 import { transformShim } from './transformShim';
+import type { ExpoCustomTransformOptions, ExpoJsTransformerConfig } from './types';
 
 export interface TransformResponse {
-  readonly dependencies: readonly TransformResultDependency[];
-  // `ExpoJsOutput` widens `data.map` to `SerializableSourceMap |
-  // MetroSourceMapSegmentTuple[]`. Metro readers still see plain tuples
-  // because the `Bundler.transformFile` wrapper swaps the
-  // `SerializableSourceMap` for an `Array.isArray`-true Proxy first.
+  readonly dependencies: readonly Dependency[];
   readonly output: readonly ExpoJsOutput[];
 }
-
-const debug = require('debug')('expo:metro-config:transform-worker') as typeof console.log;
 
 function getStringArray(value: any): string[] | undefined {
   if (!value) return undefined;
@@ -54,7 +50,40 @@ function getStringArray(value: any): string[] | undefined {
 }
 
 export async function transform(
-  config: JsTransformerConfig,
+  config: ExpoJsTransformerConfig,
+  projectRoot: string,
+  filename: string,
+  data: Buffer,
+  options: JsTransformOptions
+): Promise<TransformResponse> {
+  const done = debugEvent.span();
+  try {
+    const result = await transformImpl(config, projectRoot, filename, data, options);
+    const customTransformOptions = options.customTransformOptions as
+      | ExpoCustomTransformOptions
+      | undefined;
+    if (customTransformOptions?.prewarm === '1') {
+      for (const output of result.output) {
+        (output as ExpoJsOutput).data.skipCache = true;
+      }
+    }
+    done('file', {
+      file: toPosixPath(filename),
+      platform: options.platform ?? null,
+      environment: customTransformOptions?.environment ?? null,
+      type: options.type,
+      deps: result.dependencies.length,
+      cached: false,
+    });
+    return result;
+  } catch (error) {
+    event('failed', { file: toPosixPath(filename), error: event.error(error as Error) });
+    throw error;
+  }
+}
+
+async function transformImpl(
+  config: ExpoJsTransformerConfig,
   projectRoot: string,
   filename: string,
   data: Buffer,
@@ -79,7 +108,7 @@ export async function transform(
       const clientBoundaries = getStringArray(options.customTransformOptions?.clientBoundaries);
       // Inject client boundaries into the root client bundle for production bundling.
       if (clientBoundaries) {
-        debug('Parsed client boundaries:', clientBoundaries);
+        debugEvent('client_boundaries:parsed', { boundaries: clientBoundaries });
 
         // Inject source
         const src =
@@ -174,20 +203,29 @@ export async function transform(
       // Variables should be inlined in production. We only use this JS object to ensure HMR in development.
       options.dev
     ) {
-      const relativePath = relative(dirname(filename), projectRoot);
+      // Metro passes project-relative filenames; resolve before computing a module-relative context.
+      const relativePath = relative(dirname(resolve(projectRoot, filename)), projectRoot);
       const posixPath = toPosixPath(relativePath);
 
       // This virtual module uses a context module to conditionally observe and load all of the possible .env files in development.
-      // We then merge them in the expected order.
+      // We merge the files in priority order, then apply pre-load environment overrides.
       // This module still depends on the `process.env` polyfill in the serializer to include EXPO_PUBLIC_ variables that are
       // defined in the script or bash, essentially all places where HMR is not possible.
       // Finally, we export with `env` to align with the babel plugin that transforms static process.env usage to the virtual module.
-      // The .env regex depends `watcher.additionalExts` being set correctly (`'env', 'local', 'development'`) so that .env files aren't resolved as platform extensions.
+      // The context only sees files in Metro's file map, so each .env file read here must be listed in `watcher.additionalExts`.
       const contents = `const dotEnvModules = require.context(${JSON.stringify(posixPath)},false,/^\\.\\/\\.env/);
 
-    export const env = !dotEnvModules.keys().length ? process.env : { ...process.env, ...['.env', '.env.development', '.env.local', '.env.development.local'].reduce((acc, file) => {
-      return { ...acc, ...(dotEnvModules(file)?.default ?? {}) };
-    }, {}) };`;
+    let values = process.env;
+    if (dotEnvModules.keys().length) {
+      values = {};
+      for (const file of ['.env', '.env.development', '.env.local', '.env.development.local']) {
+        Object.assign(values, dotEnvModules(file)?.default);
+      }
+      for (const key of process.env[Symbol.for('expo.env.overrides')] ?? []) {
+        values[key] = process.env[key];
+      }
+    }
+    export const env = values;`;
       return worker.transform(config, projectRoot, filename, Buffer.from(contents), options);
     } else {
       // Add a fallback in production for sanity and better errors if something goes wrong or the user manually imports the virtual module somehow.
@@ -211,7 +249,7 @@ function isReactServerEnvironment(options: JsTransformOptions): boolean {
 }
 
 async function transformCss(
-  config: JsTransformerConfig,
+  config: ExpoJsTransformerConfig,
   projectRoot: string,
   filename: string,
   data: Buffer,
@@ -246,7 +284,7 @@ async function transformCss(
   // in development and a static CSS file in production.
   if (matchCssModule(filename)) {
     const results = await transformCssModuleWeb({
-      // NOTE(cedric): use POSIX-formatted filename fo rconsistent CSS module class names.
+      // NOTE(cedric): use POSIX-formatted filename for consistent CSS module class names.
       // This affects the content hashes, which should be stable across platforms.
       filename: toPosixPath(filename),
       src: code,
@@ -267,6 +305,7 @@ async function transformCss(
         type: 'js/module',
         data: {
           ...jsModuleResults.output[0]!.data,
+          skipCache: !!postcssResults.hasPostcss || undefined,
 
           // Append additional css metadata for static extraction.
           css: {
@@ -348,6 +387,7 @@ async function transformCss(
       data: {
         ...(jsModuleResults.output[0] as ExpoJsOutput).data,
         css: cssOutput,
+        skipCache: !!postcssResults.hasPostcss || undefined,
       },
     },
   ];

@@ -37,9 +37,12 @@ export async function executeAsync(
   });
 
   const log = createVerboseLogger({ verbose, prefix: 'execute' });
+  const startTime = Date.now();
 
   log(bin, ...flags, { ...spawnOptions, cwd });
-  processCollectOutput(child, log.tag);
+  processCollectOutput(child, (type, output) =>
+    log.tag(`${type} +${Math.round((Date.now() - startTime) / 1000)}s`, output)
+  );
 
   try {
     return await child;
@@ -113,7 +116,7 @@ export async function waitForProcessOutput<T>(
 
 /**
  * Wait for the child process to become "ready", defined through the resolver's promise.
- * This listens for possible spawn errors or unexepcted exits of the child process.
+ * This listens for possible spawn errors or unexpected exits of the child process.
  */
 export async function waitForProcessReady<T>(
   child: ChildProcess,

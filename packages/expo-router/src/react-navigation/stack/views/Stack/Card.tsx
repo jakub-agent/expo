@@ -1,17 +1,9 @@
 'use client';
 import * as React from 'react';
-import {
-  Animated,
-  InteractionManager,
-  Platform,
-  type StyleProp,
-  StyleSheet,
-  View,
-  type ViewStyle,
-} from 'react-native';
+import { Animated, Platform, type StyleProp, StyleSheet, View, type ViewStyle } from 'react-native';
 import type { EdgeInsets } from 'react-native-safe-area-context';
 
-import { Color } from '../../../../utils/color';
+import { alpha } from '../../../../utils/color';
 import useLatestCallback from '../../../../utils/useLatestCallback';
 import type { LocaleDirection } from '../../../native';
 import type {
@@ -79,9 +71,7 @@ const useNativeDriver = Platform.OS !== 'web';
 
 const hasOpacityStyle = (style: Animated.WithAnimatedValue<StyleProp<ViewStyle>>) => {
   if (style) {
-    const flattenedStyle = StyleSheet.flatten(style);
-
-    return 'opacity' in flattenedStyle && flattenedStyle.opacity != null;
+    return StyleSheet.flatten(style)?.opacity != null;
   }
 
   return false;
@@ -149,7 +139,6 @@ function Card({
   const didInitiallyAnimate = React.useRef(false);
   const lastToValueRef = React.useRef<number | undefined>(undefined);
 
-  const interactionHandleRef = React.useRef<number | undefined>(undefined);
   const animationHandleRef = React.useRef<number | undefined>(undefined);
   const pendingGestureCallbackRef = React.useRef<ReturnType<typeof setTimeout>>(undefined);
   const pendingOnCloseCallbackRef = React.useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -166,19 +155,6 @@ function Card({
   }));
 
   const [isSwiping] = React.useState(() => new Animated.Value(FALSE));
-
-  const onStartInteraction = useLatestCallback(() => {
-    if (interactionHandleRef.current === undefined) {
-      interactionHandleRef.current = InteractionManager.createInteractionHandle();
-    }
-  });
-
-  const onEndInteraction = useLatestCallback(() => {
-    if (interactionHandleRef.current !== undefined) {
-      InteractionManager.clearInteractionHandle(interactionHandleRef.current);
-      interactionHandleRef.current = undefined;
-    }
-  });
 
   const animate = useLatestCallback(
     ({ closing: isClosingParam, velocity }: { closing: boolean; velocity?: number }) => {
@@ -221,7 +197,6 @@ function Card({
       };
 
       if (animated) {
-        onStartInteraction();
         animation(gesture, {
           ...spec.config,
           velocity,
@@ -229,7 +204,6 @@ function Card({
           useNativeDriver,
           isInteraction: false,
         }).start(({ finished }) => {
-          onEndInteraction();
           clearTimeout(pendingGestureCallbackRef.current);
 
           if (finished) {
@@ -249,13 +223,11 @@ function Card({
           clearTimeout(pendingGestureCallbackRef.current);
           clearTimeout(pendingOnCloseCallbackRef.current);
           isSwiping.setValue(TRUE);
-          onStartInteraction();
           onGestureBegin?.();
           break;
         case GestureState.CANCELLED:
         case GestureState.FAILED: {
           isSwiping.setValue(FALSE);
-          onEndInteraction();
 
           const velocity =
             gestureDirection === 'vertical' || gestureDirection === 'vertical-inverted'
@@ -343,8 +315,6 @@ function Card({
 
   React.useEffect(() => {
     return () => {
-      onEndInteraction();
-
       if (animationHandleRef.current) {
         cancelAnimationFrame(animationHandleRef.current);
       }
@@ -354,7 +324,6 @@ function Card({
     };
 
     // We only want to clean up the animation on unmount
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const timeoutRef = React.useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -366,7 +335,7 @@ function Card({
     if (!didInitiallyAnimate.current) {
       // Animate the card in on initial mount
       // Wrap in setTimeout to ensure animation starts after
-      // rending of the screen is done. This is especially important
+      // rendering of the screen is done. This is especially important
       // in the new architecture
       // cf., https://github.com/react-navigation/react-navigation/issues/12401
       clearTimeout(timeoutRef.current);
@@ -489,10 +458,9 @@ function Card({
     [gesture, gestureDirection, gestureEnabled]
   );
 
-  const { backgroundColor } = StyleSheet.flatten(contentStyle || {});
+  const backgroundColor = StyleSheet.flatten(contentStyle)?.backgroundColor;
 
-  const isTransparent =
-    typeof backgroundColor === 'string' ? Color(backgroundColor)?.alpha() === 0 : false;
+  const isTransparent = typeof backgroundColor === 'string' ? alpha(backgroundColor) === 0 : false;
 
   return (
     <CardAnimationContext.Provider value={interpolationProps}>

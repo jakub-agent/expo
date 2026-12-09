@@ -1,8 +1,6 @@
-import escape from 'escape-string-regexp';
-import type * as queryString from 'query-string';
-
 import { matchGroupName, stripGroupSegmentsFromPath } from '../matchers';
 import type { InitialState } from '../react-navigation/native';
+import { escapeStringRegexp as escape } from '../utils/escapeStringRegexp';
 import { parseUrlUsingCustomBase } from '../utils/url';
 import type { InitialRouteConfig, Options, ParsedRoute, RouteConfig } from './getStateFromPath';
 
@@ -30,7 +28,7 @@ export function populateParams(routes?: ParsedRoute[], params?: Record<string, a
   if (!routes || !params || Object.keys(params).length === 0) return;
 
   for (const route of routes) {
-    Object.assign(route, { params });
+    route.params = { ...params, ...route.params };
   }
 
   return routes;
@@ -149,13 +147,24 @@ export function replacePart(p: string) {
   return p.replace(/^[:*]/, '').replace(/\?$/, '');
 }
 
-export function getParamValue(p: string, value: string) {
-  if (p.startsWith('*')) {
-    const values = value.split('/').filter((v) => v !== '');
-    return values.length === 0 && p.endsWith('?') ? undefined : values;
-  } else {
-    return value;
+export function decodeWildcardParam(value: string) {
+  const segments = value.split('/').filter(Boolean);
+  try {
+    return segments.map((segment) => decodeURIComponent(segment));
+  } catch {
+    return segments;
   }
+}
+
+export function getParamValue(p: string, value: string | undefined) {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (p.startsWith('*')) {
+    const values = decodeWildcardParam(value);
+    return values.length === 0 && p.endsWith('?') ? undefined : values;
+  }
+  return safelyDecodeURIComponent(value);
 }
 
 function formatRegexPattern(it: string): string {
@@ -178,30 +187,6 @@ function formatRegexPattern(it: string): string {
   }
 
   return escape(it) + `\\/`;
-}
-
-export function handleUrlParams(route: ParsedRoute, params?: queryString.ParsedQuery) {
-  if (params) {
-    route.params = Object.assign(Object.create(null), route.params) as Record<string, any>;
-    for (const [name, value] of Object.entries(params)) {
-      if (route.params?.[name]) {
-        if (process.env.NODE_ENV !== 'production') {
-          console.warn(
-            `Route '/${route.name}' with param '${name}' was specified both in the path and as a param, removing from path`
-          );
-        }
-      }
-
-      if (!route.params?.[name]) {
-        route.params[name] = value;
-        continue;
-      }
-    }
-
-    if (Object.keys(route.params).length === 0) {
-      delete route.params;
-    }
-  }
 }
 
 export function spreadParamsAcrossAllStates(state: InitialState, params?: Record<string, any>) {
@@ -437,6 +422,77 @@ export function getRouteConfigSorter(previousSegments: string[] = []) {
   };
 }
 
+function firstMatchUsesGroup(path: string, configs: RouteConfig[]) {
+  for (const config of configs) {
+    const match = config.regex?.exec(path);
+    if (!match) {
+      continue;
+    }
+
+    let lengthWithoutGroups = 0;
+    let captureIndex = 2;
+    for (const segment of config.pattern.split('/')) {
+      if (segment.startsWith(':') || segment.startsWith('*')) {
+        // Each dynamic segment has two captures. The first includes the trailing slash.
+        lengthWithoutGroups += match[captureIndex]?.length ?? 0;
+        captureIndex += 2;
+      } else if (matchGroupName(segment) == null) {
+        lengthWithoutGroups += segment.replace(/ /g, '%20').length + 1;
+      }
+    }
+
+    return lengthWithoutGroups < path.length;
+  }
+
+  return false;
+}
+
+export function sortGroupedRouteCopies(path: string, configs: RouteConfig[]) {
+  // A catch-all can also match an explicit group as a parameter in another copy.
+  if (
+    path.split('/').some((segment) => segment.startsWith('(') && segment.endsWith(')')) &&
+    firstMatchUsesGroup(path, configs)
+  ) {
+    return;
+  }
+
+  const slotsByRoute = new Map<string, number[]>();
+
+  configs.forEach((config, index) => {
+    if (!config.pattern.includes('(')) {
+      return;
+    }
+
+    const pattern = config.pattern
+      .split('/')
+      .map((part) => (!isDynamicPart(part) && matchGroupName(part) ? '' : part));
+    if (!pattern.includes('')) {
+      return;
+    }
+
+    const key = JSON.stringify([pattern, config.type, config.isIndex, config.isInitial]);
+    const slots = slotsByRoute.get(key);
+    if (slots) {
+      slots.push(index);
+    } else {
+      slotsByRoute.set(key, [index]);
+    }
+  });
+
+  // Reuse each route's slots to preserve its priority relative to unrelated matches.
+  for (const slots of slotsByRoute.values()) {
+    if (slots.length < 2) {
+      continue;
+    }
+
+    const copies = slots.map((slot) => configs[slot]!);
+    copies.sort((a, b) => (a.pattern < b.pattern ? -1 : a.pattern > b.pattern ? 1 : 0));
+    slots.forEach((slot, index) => {
+      configs[slot] = copies[index]!;
+    });
+  }
+}
+
 export function parseQueryParams(
   path: string,
   route: ParsedRoute,
@@ -473,11 +529,9 @@ export function parseQueryParams(
 
 export function cleanPath(path: string) {
   path = path
-    // let remaining = path
-    // END FORK
     .replace(/\/+/g, '/') // Replace multiple slash (//) with single ones
     .replace(/^\//, '') // Remove extra leading slash
-    .replace(/\?.*$/, ''); // Remove query params which we will handle later
+    .replace(/[?#].*$/, ''); // Leave the query and fragment for the caller to handle
 
   // Make sure there is a trailing slash
   return path.endsWith('/') ? path : `${path}/`;

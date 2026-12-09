@@ -1,19 +1,17 @@
 import type { SpawnOptions, SpawnResult } from '@expo/spawn-async';
-import spawnAsync from '@expo/spawn-async';
 import bplistCreator from 'bplist-creator';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-import { isSpawnResultError, xcrunAsync } from './xcrun';
 import * as Log from '../../../log';
 import { CommandError } from '../../../utils/errors';
 import { memoize } from '../../../utils/fn';
 import { learnMore } from '../../../utils/link';
 import { parsePlistAsync } from '../../../utils/plist';
 import { profile } from '../../../utils/profile';
-
-const debug = require('debug')('expo:simctl') as typeof console.log;
+import { event } from '../events';
+import { isSpawnResultError, xcrunAsync } from './xcrun';
 
 type DeviceState = 'Shutdown' | 'Booted';
 
@@ -109,14 +107,17 @@ export async function getInfoPlistValueAsync(
   const ensuredContainerPath = containerPath ?? (await getContainerPathAsync(device, { appId }));
   if (ensuredContainerPath) {
     try {
-      const { output } = await spawnAsync(
-        'defaults',
-        ['read', `${ensuredContainerPath}/Info`, key],
-        {
-          stdio: 'pipe',
+      const plist = await parsePlistAsync(path.join(ensuredContainerPath, 'Info.plist'));
+      if (plist && typeof plist === 'object' && Object.hasOwn(plist, key)) {
+        const value = plist[key];
+        if (typeof value === 'string') {
+          return value.trim();
         }
-      );
-      return output.join('\n').trim();
+        if (typeof value === 'number' || typeof value === 'boolean') {
+          return String(value);
+        }
+      }
+      return null;
     } catch {
       return null;
     }
@@ -130,24 +131,16 @@ async function updateSimulatorLinkingPermissionsAsync(
   { url, appId }: { url: string; appId?: string }
 ) {
   if (!device.udid || !appId) {
-    debug('Skipping deep link permissions as missing properties could not be found:', {
-      url,
-      appId,
-      udid: device.udid,
-    });
+    event('simctl_skip_deep_link_perms', { url, appId, udid: device.udid });
     return;
   }
-  debug('Rewriting simulator permissions to support deep linking:', {
-    url,
-    appId,
-    udid: device.udid,
-  });
+  event('simctl_deep_link_perms', { url, appId, udid: device.udid });
   let scheme: string;
   try {
     // Attempt to extract the scheme from the URL.
     scheme = new URL(url).protocol.slice(0, -1);
   } catch (error: any) {
-    debug(`Could not parse the URL scheme: ${error.message}`);
+    event('simctl_url_scheme_parse_error', { error: event.error(error as Error) });
     return;
   }
 
@@ -166,11 +159,11 @@ async function updateSimulatorLinkingPermissionsAsync(
       // Can be tested by launching a new simulator or by deleting the file and relaunching the simulator.
       {};
 
-  debug('Allowed links:', plistData);
+  event('simctl_allowed_links', { plistData: plistData as Record<string, unknown> });
   const key = `com.apple.CoreSimulator.CoreSimulatorBridge-->${scheme}`;
   // Replace any existing value for the scheme with the new appId.
   plistData[key] = appId;
-  debug('Allowing deep link:', { key, appId });
+  event('simctl_allow_deep_link', { key, appId });
 
   try {
     const data = bplistCreator(plistData);

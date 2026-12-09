@@ -365,6 +365,10 @@ public struct NotificationContentRecord: Record {
       content.categoryIdentifier = categoryIdentifier
     }
 
+    if let threadIdentifier = threadIdentifier {
+      content.threadIdentifier = threadIdentifier
+    }
+
     if let sound = sound {
       if let soundBool = try? sound.as(Bool.self) {
         content.sound = soundBool ? .default : .none
@@ -438,7 +442,7 @@ public struct NotificationRecord: Record {
 
   public init(from notification: UNNotification) {
     self.request = NotificationRequestRecord(from: notification.request)
-    self.date = notification.date.timeIntervalSince1970
+    self.date = (notification.date.timeIntervalSince1970 * 1000).rounded(.down)
   }
 }
 

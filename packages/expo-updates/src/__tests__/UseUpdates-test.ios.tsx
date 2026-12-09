@@ -1,9 +1,9 @@
 import { act, render, screen } from '@testing-library/react-native';
 
-import UseUpdatesTestApp from './UseUpdatesTestApp';
 import type { Manifest, UpdatesNativeStateMachineContext } from '../Updates.types';
 import { emitTestStateChangeEvent, resetLatestContext } from '../UpdatesEmitter';
 import { updateFromManifest } from '../UseUpdatesUtils';
+import UseUpdatesTestApp from './UseUpdatesTestApp';
 
 type UpdatesNativeStateChangeTestEvent = {
   context: UpdatesNativeStateMachineContext & {
@@ -163,7 +163,7 @@ describe('useUpdates()', () => {
     }, 8000);
 
     it('Shows available update after receiving state change', async () => {
-      render(<UseUpdatesTestApp />);
+      await render(<UseUpdatesTestApp />);
       await act(async () => {
         emitTestStateChangeEvent(isCheckingEvent);
       });
@@ -182,7 +182,7 @@ describe('useUpdates()', () => {
     });
 
     it('Shows no available update after receiving state change', async () => {
-      render(<UseUpdatesTestApp />);
+      await render(<UseUpdatesTestApp />);
       await act(async () => {
         emitTestStateChangeEvent(isCheckingEvent);
       });
@@ -202,7 +202,7 @@ describe('useUpdates()', () => {
     });
 
     it('Handles error in checkForUpdate()', async () => {
-      render(<UseUpdatesTestApp />);
+      await render(<UseUpdatesTestApp />);
       await act(async () => {
         emitTestStateChangeEvent(isCheckingEvent);
       });
@@ -216,7 +216,7 @@ describe('useUpdates()', () => {
     });
 
     it('Shows downloaded update after receiving state change', async () => {
-      render(<UseUpdatesTestApp />);
+      await render(<UseUpdatesTestApp />);
       await act(async () => {
         emitTestStateChangeEvent(isDownloadingEvent);
       });
@@ -231,8 +231,30 @@ describe('useUpdates()', () => {
       expect(isUpdatePendingView).toHaveTextContent('true');
     });
 
+    it('Shows a state change that arrives between the first render and the listener', async () => {
+      // This component renders after the hook, so its event comes before the hook's effect runs.
+      let emitted = false;
+      const EmitDuringFirstRender = () => {
+        if (!emitted) {
+          emitted = true;
+          emitTestStateChangeEvent(updateDownloadedEvent);
+        }
+        return null;
+      };
+      await render(
+        <>
+          <UseUpdatesTestApp />
+          <EmitDuringFirstRender />
+        </>
+      );
+      const updateIdView = await screen.findByTestId('downloadedUpdate_updateId');
+      expect(updateIdView).toHaveTextContent('0000-2222');
+      const isUpdatePendingView = await screen.findByTestId('isUpdatePending');
+      expect(isUpdatePendingView).toHaveTextContent('true');
+    });
+
     it('Handles error during downloadUpdate()', async () => {
-      render(<UseUpdatesTestApp />);
+      await render(<UseUpdatesTestApp />);
       await act(async () => {
         emitTestStateChangeEvent(isDownloadingEvent);
       });
@@ -248,7 +270,7 @@ describe('useUpdates()', () => {
     });
 
     it('Handles rollback', async () => {
-      render(<UseUpdatesTestApp />);
+      await render(<UseUpdatesTestApp />);
       await act(async () => {
         emitTestStateChangeEvent(isCheckingEvent);
       });

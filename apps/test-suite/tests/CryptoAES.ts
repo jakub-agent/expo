@@ -7,6 +7,8 @@ import {
 } from 'expo-crypto';
 import { Platform } from 'react-native';
 
+import type { JasmineInterface } from '../types';
+
 const DEFAULT_IV_LENGTH = 12;
 const DEFAULT_TAG_LENGTH = 16;
 
@@ -28,7 +30,7 @@ function uint8ArrayToBase64(uint8Array: Uint8Array) {
 
 export const name = 'CryptoAES';
 
-export async function test({ describe, it, expect, beforeAll }) {
+export async function test({ describe, it, expect, beforeAll }: JasmineInterface) {
   describe('AES Crypto', () => {
     describe('EncryptionKey', () => {
       it('generates a 256-bit key by default', async () => {
@@ -162,6 +164,16 @@ export async function test({ describe, it, expect, beforeAll }) {
 
         const decrypted = await aesDecryptAsync(sealedData, key);
         expect(areArraysEqual(decrypted, plaintext)).toBe(true);
+      });
+
+      it('preserves the exact plaintext length, including trailing zero bytes', async () => {
+        for (const plaintext of [new Uint8Array(0), new Uint8Array([1, 2, 0, 0])]) {
+          const sealedData = await aesEncryptAsync(plaintext, key);
+          const decrypted = await aesDecryptAsync(sealedData, key);
+
+          expect(decrypted.byteLength).toBe(plaintext.byteLength);
+          expect(areArraysEqual(decrypted, plaintext)).toBe(true);
+        }
       });
 
       it('encrypts and decrypts ArrayBuffer data', async () => {
@@ -325,6 +337,21 @@ export async function test({ describe, it, expect, beforeAll }) {
 
         expect(ciphertext.byteLength).toBe(plaintextSize);
         expect(ciphertextWithTag.byteLength).toBe(plaintextSize + sealedData.tagSize);
+      });
+
+      it('returns base64 ciphertext with the encoding option', async () => {
+        const ciphertext = await sealedData.ciphertext({ encoding: 'base64' });
+        const ciphertextWithTag = await sealedData.ciphertext({
+          includeTag: true,
+          encoding: 'base64',
+        });
+        expect(typeof ciphertext).toBe('string');
+        expect(typeof ciphertextWithTag).toBe('string');
+
+        const reconstructed = AESSealedData.fromParts(await sealedData.iv(), ciphertextWithTag);
+        expect(areArraysEqual(await reconstructed.combined(), await sealedData.combined())).toBe(
+          true
+        );
       });
     });
 

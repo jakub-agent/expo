@@ -40,6 +40,12 @@
   }
 }
 
+- (NSArray<NSString *> *)unstableModulesRequiringMainQueueSetup
+{
+  NSArray<NSString *> *modules = RCTAppSetupUnstableModulesRequiringMainQueueSetup(self.delegate.dependencyProvider);
+  return [modules filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF != %@", @"SampleTurboModule"]];
+}
+
 - (void)hostDidStart:(nonnull RCTHost *)host {
   if ([self.delegate respondsToSelector:@selector(hostDidStart:)]) {
     [self.delegate hostDidStart:host];
@@ -59,7 +65,7 @@
 
   [appContext setRuntime:&runtime
                scheduler:schedulerHandle
-                dispatch:schedulerHandle ? reinterpret_cast<const void *>(&expo::dispatchOnReactScheduler) : nullptr];
+            dispatchTask:schedulerHandle ? reinterpret_cast<const void *>(&expo::dispatchOnReactScheduler) : nullptr];
   [appContext setHostWrapper:[[EXHostWrapper alloc] initWithHost:host]];
 
   [appContext registerNativeModules];

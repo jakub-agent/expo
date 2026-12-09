@@ -1,41 +1,40 @@
 {
   "$schema": "../../tools/src/prebuilds/schemas/spm.config.schema.json",
+  "publishPrebuilds": true,
   "products": [
     {
       "name": "ExpoFileSystem",
       "podName": "ExpoFileSystem",
-      "platforms": ["iOS(.v16)"],
+      "platforms": ["iOS(\"16.4\")"],
       "externalDependencies": [
         "ReactNativeDependencies",
         "React",
         "Hermes",
         "expo-modules-core/ExpoModulesCore"
       ],
+      "swiftLanguageVersions": ["5"],
       "targets": [
         {
           "type": "objc",
-          "name": "ExpoFileSystem_ios_objc",
+          "name": "ExpoFileSystemObjC",
           "moduleName": "ExpoFileSystem",
-          "path": "ios",
-          "pattern": "**/*.m",
-          "headerPattern": "**/*.h",
+          "path": "ios/ExpoFileSystemObjC",
           "dependencies": ["ReactNativeDependencies", "React", "Hermes"],
-          "linkedFrameworks": ["Foundation", "UIKit"],
-          "includeDirectories": ["."]
+          "linkedFrameworks": ["Foundation", "UIKit"]
         },
         {
           "type": "swift",
           "name": "ExpoFileSystem",
           "path": "ios",
-          "pattern": "**/*.swift",
           "dependencies": [
             "ReactNativeDependencies",
             "React",
             "Hermes",
             "expo-modules-core/ExpoModulesCore",
-            "ExpoFileSystem_ios_objc"
+            "ExpoFileSystemObjC"
           ],
-          "linkedFrameworks": ["Foundation", "UIKit", "QuickLook"]
+          "linkedFrameworks": ["Foundation", "UIKit", "QuickLook"],
+          "resources": [{ "path": "ios/PrivacyInfo.xcprivacy", "rule": "copy" }]
         }
       ]
     }

@@ -1,3 +1,4 @@
+import { copyToClipboardAsync } from '@expo/styleguide';
 import { ClipboardIcon } from '@expo/styleguide-icons/outline/ClipboardIcon';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -144,7 +145,7 @@ export function CodeSelectionCopy() {
     if (!text.trim()) {
       return;
     }
-    void navigator.clipboard?.writeText(text);
+    void copyToClipboardAsync(text);
     setCopied(true);
     setAnnouncement('');
     window.requestAnimationFrame(() => {
@@ -170,7 +171,7 @@ export function CodeSelectionCopy() {
           left: position.left,
           transform: 'translateX(-50%)',
         }}
-        className="z-50 inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-default bg-default px-2 py-1 text-xs text-secondary shadow-md hover:text-default">
+        className="z-50 inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-default bg-default px-2.5 py-1 text-xs text-secondary shadow-md hover:text-default">
         <ClipboardIcon aria-hidden="true" className="icon-xs text-icon-secondary" />
         {intl.formatMessage({ id: copied ? 'codeCopied' : 'codeCopy' })}
       </button>

@@ -28,11 +28,19 @@ class UpdatesPackage : Package {
     val handler: ReactNativeHostHandler = object : ReactNativeHostHandler {
 
       override fun getJSBundleFile(useDeveloperSupport: Boolean): String? {
-        return if (UpdatesController.instance.isActiveController) UpdatesController.instance.launchAssetFile else null
+        return if (UpdatesController.instance.isActiveController) {
+          UpdatesController.instance.launchAssetFile
+        } else {
+          null
+        }
       }
 
       override fun getBundleAssetName(useDeveloperSupport: Boolean): String? {
-        return if (UpdatesController.instance.isActiveController) UpdatesController.instance.bundleAssetName else null
+        return if (UpdatesController.instance.isActiveController) {
+          UpdatesController.instance.bundleAssetName
+        } else {
+          null
+        }
       }
 
       override fun onWillCreateReactInstance(useDeveloperSupport: Boolean) {
@@ -51,9 +59,8 @@ class UpdatesPackage : Package {
         UpdatesController.instance.onDidCreateReactInstance(reactContext)
       }
 
-      override fun onReactInstanceException(useDeveloperSupport: Boolean, exception: Exception) {
+      override fun handleReactInstanceException(useDeveloperSupport: Boolean, exception: Exception): Boolean =
         UpdatesController.instance.onReactInstanceException(exception)
-      }
     }
     return listOf(handler)
   }

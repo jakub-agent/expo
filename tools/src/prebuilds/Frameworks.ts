@@ -1,24 +1,43 @@
 import spawnAsync from '@expo/spawn-async';
 import chalk from 'chalk';
+import {
+  buildVersionPrefix,
+  getArtifactBase,
+  getArtifactDirSuffix,
+  getArtifactSuffixes,
+  getSharedSpmDepSuffix,
+  type PrebuiltFlavor,
+} from 'expo-modules-autolinking/internal/prebuiltArtifactPaths';
 import fs from 'fs-extra';
-import { glob } from 'glob';
+import { globSync } from 'node:fs';
 import path from 'path';
 
-import { getPrecompileDir } from '../Directories';
+import { getExpoRepositoryRootDir } from '../Directories';
 import logger from '../Logger';
+import { resolveCheckedInHeaderDirectoriesAsync } from './CheckedInManifest';
 import type { SPMPackageSource } from './ExternalPackage';
+import { getSharedSpmDepsRoot } from './MonorepoLayout';
+import { usesPackageLocalBuildPath } from './PackageLocalBuild';
 import { BuildFlavor } from './Prebuilder.types';
 import {
   enrichFrameworkWithHeaders,
   findFirstExisting,
   getBuildFolderPrefixForPlatform,
   getBuildPlatformsForProduct,
+  getSharedSPMDepStorageName,
   SPMBuild,
 } from './SPMBuild';
 import { BuiltFramework } from './SPMBuild.types';
-import { BuildPlatform, SPMConfig, SPMProduct } from './SPMConfig.types';
+import {
+  BuildPlatform,
+  SPMConfig,
+  SPMPackageDependencyConfig,
+  SPMProduct,
+} from './SPMConfig.types';
 import { SPMGenerator } from './SPMGenerator';
-import { assertSafeSPMIdentifier } from './SPMIdentifier';
+import { assertSafeSPMIdentifier, swiftPMPackageName } from './SPMIdentifier';
+import { stripReleaseSymbolsAsync } from './StripSymbols';
+import { isReleaseStub, makeStubXCFrameworkAsync } from './StubXCFramework';
 import { createAsyncSpinner, SpinnerError } from './Utils';
 import { spawnXcodeBuildWithSpinner } from './XCodeRunner';
 
@@ -54,6 +73,11 @@ const signXCFramework = async (
     const err = error instanceof Error ? error : new Error(String(error));
     throw new Error(`Failed to sign XCFramework: ${err.message}`);
   }
+};
+
+const PREBUILT_FLAVOR: Record<BuildFlavor, PrebuiltFlavor> = {
+  Debug: 'debug',
+  Release: 'release',
 };
 
 export const Frameworks = {
@@ -143,13 +167,59 @@ export const Frameworks = {
     // and must be embedded in the app bundle at runtime.
     await copySPMDependencyXCFrameworksAsync(pkg, product, buildType, options?.bundleSharedDeps);
 
+    await stripReleaseSymbolsAsync(xcframeworkOutputPath, product.name, slices, buildType);
+
     // Sign the XCFramework if a signing identity is provided
     if (signing?.identity) {
       await signXCFramework(xcframeworkOutputPath, signing.identity, signing.useTimestamp ?? true);
     }
 
     // Create tarball containing the product xcframework and any SPM dependency xcframeworks
-    await createProductTarballAsync(pkg, product, buildType, options?.bundleSharedDeps);
+    if (!usesPackageLocalBuildPath(pkg)) {
+      await createProductTarballAsync(pkg, product, buildType, options?.bundleSharedDeps);
+    }
+  },
+
+  /**
+   * Composes the Release XCFramework of a product of a debug-only package from its Debug
+   * XCFramework, then signs and packs it like any Release XCFramework.
+   */
+  composeReleaseStubXCFrameworkAsync: async (
+    pkg: SPMPackageSource,
+    product: SPMProduct,
+    signing?: SigningOptions
+  ): Promise<void> => {
+    const debugXCFramework = Frameworks.getFrameworkPath(
+      pkg.buildPath,
+      product.name,
+      'Debug',
+      pkg.outputVersionPrefix
+    );
+    if (!(await fs.pathExists(debugXCFramework))) {
+      throw new Error(
+        `Cannot compose the Release flavor of ${product.name}: its package is debug-only ` +
+          `(debugOnly in expo-module.config.json), so the Release flavor is made from the Debug ` +
+          `XCFramework, and there is none at ${debugXCFramework}. Build the Debug flavor too: run the ` +
+          `prebuild without --flavor, or with --flavor Debug before --flavor Release.`
+      );
+    }
+
+    const xcframeworkOutputPath = Frameworks.getFrameworkPath(
+      pkg.buildPath,
+      product.name,
+      'Release',
+      pkg.outputVersionPrefix
+    );
+    await makeStubXCFrameworkAsync(debugXCFramework, xcframeworkOutputPath);
+    logger.info(`✅ Made the Release stub of ${chalk.green(product.name)} from its Debug flavor`);
+
+    if (signing?.identity) {
+      await signXCFramework(xcframeworkOutputPath, signing.identity, signing.useTimestamp ?? true);
+    }
+
+    if (!usesPackageLocalBuildPath(pkg)) {
+      await createProductTarballAsync(pkg, product, 'Release');
+    }
   },
 
   /**
@@ -166,12 +236,10 @@ export const Frameworks = {
     buildType: BuildFlavor,
     versionPrefix?: string
   ): string => {
-    const parts = [buildPath, 'output'];
-    if (versionPrefix) {
-      parts.push(versionPrefix);
-    }
-    parts.push(buildType.toLowerCase(), 'xcframeworks');
-    return path.join(...parts);
+    return path.join(
+      getArtifactBase(buildPath, versionPrefix),
+      getArtifactDirSuffix(PREBUILT_FLAVOR[buildType])
+    );
   },
 
   /**
@@ -189,15 +257,41 @@ export const Frameworks = {
     versionPrefix?: string
   ): string => {
     return path.join(
-      Frameworks.getFrameworksOutputPath(buildPath, buildType, versionPrefix),
-      `${productName}.xcframework`
+      getArtifactBase(buildPath, versionPrefix),
+      getArtifactSuffixes(productName, PREBUILT_FLAVOR[buildType]).framework
     );
+  },
+
+  /**
+   * Returns the path a target's resource bundle takes within an xcframework slice.
+   * The bundle belongs inside the product's `.framework` because consumers embed a framework by
+   * copying that directory as a whole — a bundle placed beside it never reaches the app. It is
+   * also where the Expo runtime looks for it: `Bundle(for:).resourceURL` of a framework-bound
+   * class is the framework directory itself.
+   *
+   * @param xcframeworkPath Path to the .xcframework
+   * @param slice Slice name (e.g. 'ios-arm64_x86_64-simulator')
+   * @param productName SPM product name, which is also the framework name
+   * @param bundleName Resource bundle name, as produced by SPM
+   * @returns Full path to the resource bundle inside the slice
+   */
+  getResourceBundlePathInSlice: (
+    xcframeworkPath: string,
+    slice: string,
+    productName: string,
+    bundleName: string
+  ): string => {
+    return path.join(xcframeworkPath, slice, `${productName}.framework`, bundleName);
   },
 
   /**
    * Finds an xcframework at either a non-versioned or versioned output path.
    * Versioned paths have the format:
    * output/<packageVersion>/<rnVersion>/<hermesVersion>/<flavor>/xcframeworks/
+   *
+   * When several versions are built, the choice between them is stable, not newest-first: the
+   * match is picked lexicographically, and a version prefix does not sort by version ("10.0.0"
+   * comes before "9.0.0").
    */
   findFrameworkAtAnyVersion: (
     buildPath: string,
@@ -209,11 +303,17 @@ export const Frameworks = {
       return nonVersioned;
     }
 
-    const matches = glob.sync(
-      `output/*/*/*/${buildType.toLowerCase()}/xcframeworks/${productName}.xcframework`,
-      { cwd: buildPath, absolute: true }
-    );
-    return matches[0] ?? null;
+    // Kept relative to buildPath, which glob takes as its cwd, so a glob metacharacter in the
+    // build path cannot widen the match. Glob patterns are POSIX on every platform.
+    const anyVersionBase = getArtifactBase('.', buildVersionPrefix('*', '*', '*'));
+    const matches = globSync(
+      path.posix.join(
+        ...anyVersionBase.split(path.sep),
+        getArtifactSuffixes(productName, PREBUILT_FLAVOR[buildType]).framework
+      ),
+      { cwd: buildPath }
+    ).map((file) => path.resolve(buildPath, file));
+    return matches.sort()[0] ?? null;
   },
 
   /**
@@ -231,8 +331,8 @@ export const Frameworks = {
     versionPrefix?: string
   ): string => {
     return path.join(
-      Frameworks.getFrameworksOutputPath(buildPath, buildType, versionPrefix),
-      `${productName}.tar.gz`
+      getArtifactBase(buildPath, versionPrefix),
+      getArtifactSuffixes(productName, PREBUILT_FLAVOR[buildType]).tarball
     );
   },
 
@@ -241,7 +341,7 @@ export const Frameworks = {
    * Shared deps are stored under: packages/precompile/.build/.spm-deps/
    */
   getSharedSPMDepsRoot: (): string => {
-    return path.join(getPrecompileDir(), '.build', '.spm-deps');
+    return getSharedSpmDepsRoot(getExpoRepositoryRootDir());
   },
 
   /**
@@ -255,8 +355,7 @@ export const Frameworks = {
     return path.join(
       Frameworks.getSharedSPMDepsRoot(),
       productName,
-      buildType.toLowerCase(),
-      `${productName}.xcframework`
+      getSharedSpmDepSuffix(productName, PREBUILT_FLAVOR[buildType])
     );
   },
 
@@ -389,8 +488,8 @@ const processXCFrameworkSlices = async (
 /**
  * Copies resource bundles from SPM build output into each xcframework slice.
  * SPM produces resource bundles named {packageName}_{targetName}.bundle in the
- * build output directory. These need to be placed alongside the .framework in
- * each slice of the xcframework so consumers can find them.
+ * build output directory. These are placed inside the product's .framework in
+ * each slice — see `Frameworks.getResourceBundlePathInSlice`.
  *
  * @param pkg Package information
  * @param product SPM product
@@ -398,7 +497,7 @@ const processXCFrameworkSlices = async (
  * @param slices Array of slice names in the xcframework
  * @param xcframeworkOutputPath Path to the xcframework
  */
-const copyResourceBundlesIntoXCFrameworkAsync = async (
+export const copyResourceBundlesIntoXCFrameworkAsync = async (
   pkg: SPMPackageSource,
   product: SPMProduct,
   buildType: BuildFlavor,
@@ -417,8 +516,8 @@ const copyResourceBundlesIntoXCFrameworkAsync = async (
   const spinner = createAsyncSpinner(`Copying resource bundles`, pkg, product);
 
   for (const target of targetsWithResources) {
-    // SPM names the resource bundle as {packageName}_{targetName}.bundle
-    const bundleName = `${pkg.packageName}_${target.name}.bundle`;
+    // SPM names the resource bundle {SwiftPM package name}_{targetName}.bundle, not the npm name.
+    const bundleName = `${swiftPMPackageName(pkg.packageName)}_${target.name}.bundle`;
 
     for (const slice of slices) {
       // Map slice name to build folder prefix (e.g., 'ios-arm64' -> 'iphoneos')
@@ -444,18 +543,55 @@ const copyResourceBundlesIntoXCFrameworkAsync = async (
         continue;
       }
 
-      // Copy bundle into the xcframework slice (alongside the .framework)
-      const destBundlePath = path.join(xcframeworkOutputPath, slice, bundleName);
+      const destBundlePath = Frameworks.getResourceBundlePathInSlice(
+        xcframeworkOutputPath,
+        slice,
+        product.name,
+        bundleName
+      );
       await fs.copy(buildOutputPath, destBundlePath, { overwrite: true });
 
       spinner.info(
-        `Copied resource bundle ${chalk.cyan(bundleName)} → ${chalk.cyan(slice + '/' + bundleName)}`
+        `Copied resource bundle ${chalk.cyan(bundleName)} → ${chalk.cyan(path.relative(xcframeworkOutputPath, destBundlePath))}`
       );
     }
   }
 
   spinner.succeed(`Copied resource bundles for ${product.name}`);
 };
+
+/**
+ * Copies each variant of a prepared SPM dependency from `spmDepsRoot` to
+ * `<outputDir>/<storage name>/<productName>.xcframework`: a variant keeps the product's name.
+ */
+export async function copySPMDependencyVariantsAsync(
+  spmDepsRoot: string,
+  dep: SPMPackageDependencyConfig,
+  buildType: BuildFlavor,
+  outputDir: string
+): Promise<void> {
+  for (const variant of dep.variants ?? []) {
+    const storageName = getSharedSPMDepStorageName(dep, variant);
+    const xcframeworkName = `${dep.productName}.xcframework`;
+    const sourcePath = path.join(
+      spmDepsRoot,
+      storageName,
+      buildType.toLowerCase(),
+      xcframeworkName
+    );
+    if (!(await fs.pathExists(sourcePath))) {
+      throw new Error(
+        `The ${variant.name} variant of ${dep.productName} was not built: ${sourcePath} is missing. ` +
+          'Run the prebuild again so the shared SPM dependencies step builds it.'
+      );
+    }
+    const destPath = path.join(outputDir, storageName, xcframeworkName);
+    await fs.mkdirp(path.dirname(destPath));
+    await spawnAsync('rsync', ['-a', '--delete', `${sourcePath}/`, `${destPath}/`], {
+      stdio: 'pipe',
+    });
+  }
+}
 
 /**
  * Copies pre-built xcframeworks from SPM package dependencies into the output directory.
@@ -493,12 +629,48 @@ const copySPMDependencyXCFrameworksAsync = async (
     // Derive the SPM package name from the URL (last path component without .git)
     const packageName = spmPkg.packageName || path.basename(spmPkg.url, '.git');
     const productName = spmPkg.productName;
+    const packageLocalFrameworkPath = path.join(
+      pkg.buildPath,
+      'intermediates',
+      'spm-deps',
+      productName,
+      buildType.toLowerCase(),
+      `${productName}.xcframework`
+    );
+
+    // Exact-package builds prepare source-based SPM dependencies privately so SwiftPM can
+    // consume packages that declare unsafe flags. They are dynamic runtime dependencies, so
+    // copy them into the package-owned cached output for the prepack lifecycle to publish.
+    if (usesPackageLocalBuildPath(pkg) && (await fs.pathExists(packageLocalFrameworkPath))) {
+      const destPath = path.join(outputDir, `${productName}.xcframework`);
+      logger.verbose(
+        `📦 Copying package-local SPM dep ${chalk.cyan(productName)} into cached output`
+      );
+      await fs.remove(destPath);
+      await spawnAsync(
+        'rsync',
+        ['-a', '--delete', `${packageLocalFrameworkPath}/`, `${destPath}/`],
+        {
+          stdio: 'pipe',
+        }
+      );
+      await copySPMDependencyVariantsAsync(
+        path.join(pkg.buildPath, 'intermediates', 'spm-deps'),
+        spmPkg,
+        buildType,
+        outputDir
+      );
+      continue;
+    }
 
     // Shared deps are normally skipped — they were built as standalone xcframeworks
     // and vendored separately at pod install time. When bundleSharedDeps is true
     // (npm bundling mode), copy them from the shared location into the output dir
     // so they end up in the product tarball.
-    if (Frameworks.hasSharedSPMDepFramework(productName, buildType)) {
+    if (
+      !usesPackageLocalBuildPath(pkg) &&
+      Frameworks.hasSharedSPMDepFramework(productName, buildType)
+    ) {
       if (!bundleSharedDeps) {
         logger.info(
           `⏭️  Skipping shared SPM dep ${chalk.cyan(productName)} (already at shared location)`
@@ -515,6 +687,12 @@ const copySPMDependencyXCFrameworksAsync = async (
       await spawnAsync('rsync', ['-a', '--delete', `${sharedPath}/`, `${destPath}/`], {
         stdio: 'pipe',
       });
+      await copySPMDependencyVariantsAsync(
+        Frameworks.getSharedSPMDepsRoot(),
+        spmPkg,
+        buildType,
+        outputDir
+      );
       logger.info(`✅ Bundled shared dep ${productName}.xcframework`);
       continue;
     }
@@ -639,7 +817,7 @@ const copySPMDependencyXCFrameworksAsync = async (
  * @param product SPM product
  * @param buildType Build flavor (Debug or Release)
  */
-const createProductTarballAsync = async (
+export const createProductTarballAsync = async (
   pkg: SPMPackageSource,
   product: SPMProduct,
   buildType: BuildFlavor,
@@ -662,13 +840,16 @@ const createProductTarballAsync = async (
 
   // Include SPM dependency xcframeworks (e.g., Lottie.xcframework for lottie-react-native)
   // Skip shared deps unless bundleSharedDeps is true (npm bundling mode)
-  const spmPackages = product.spmPackages;
+  // A Release stub links nothing, so a dependency framework in its output folder is a leftover.
+  const spmPackages = isReleaseStub(pkg, buildType) ? undefined : product.spmPackages;
   if (spmPackages && spmPackages.length > 0) {
     for (const spmPkg of spmPackages) {
       const depName = spmPkg.productName;
       if (!bundleSharedDeps && Frameworks.hasSharedSPMDepFramework(depName, buildType)) {
         continue;
       }
+      // Variants stay out: each tarball root must be an .xcframework, and a variant's has its
+      // product's name. The SwiftPM plugin reads each from spm-deps/<product>-<variant> instead.
       const depXcframework = `${depName}.xcframework`;
       if (await fs.pathExists(path.join(outputDir, depXcframework))) {
         xcframeworkEntries.push(depXcframework);
@@ -989,7 +1170,7 @@ const composeFrameworkWithXCodeAsync = async (
  * @param product SPM product information
  * @returns Collected header file paths, target module names map, and set of modules needing textual headers
  */
-const collectAndCopyHeaderFilesFromBuiltFrameworksAsync = async (
+export const collectAndCopyHeaderFilesFromBuiltFrameworksAsync = async (
   pkg: SPMPackageSource,
   product: SPMProduct,
   frameworkOutputPath: string
@@ -1008,13 +1189,26 @@ const collectAndCopyHeaderFilesFromBuiltFrameworksAsync = async (
   const targetModuleNames = new Map<string, string[]>(); // moduleName -> header files (with relative paths)
   const textualHeaderModules = new Set<string>(); // modules that need textual headers
 
+  const checkedInHeaderPaths = await resolveCheckedInHeaderDirectoriesAsync(pkg, product);
+  // macOS volumes are usually case-insensitive, so `Thing.h` and `thing.h` are one file.
+  const headerSourcePathsByCaseFoldedDestination = new Map<string, string>();
+
   for (const target of product.targets) {
     if (target.type === 'swift' || target.type === 'framework') {
       continue;
     }
     spinner.info(`Processing target ${target.name}...`);
 
-    const targetHeaderFilesPath = SPMGenerator.getHeaderFilesPath(pkg, product, target);
+    const moduleName = target.moduleName ? target.moduleName : product.name;
+    const checkedInHeaderPath = checkedInHeaderPaths.get(target.name);
+    const targetHeaderFilesPath =
+      checkedInHeaderPath ?? SPMGenerator.getHeaderFilesPath(pkg, product, target);
+    // A checked-in `include/<moduleName>/` serves `<moduleName/Header.h>` imports in a SwiftPM
+    // build; the framework's Headers folder is already that module's namespace.
+    const strippedModulePrefix =
+      checkedInHeaderPath && (await fs.pathExists(path.join(checkedInHeaderPath, moduleName)))
+        ? `${moduleName}/`
+        : undefined;
 
     // Recursively collect all header files including from subdirectories
     const collectHeadersRecursively = async (
@@ -1041,11 +1235,31 @@ const collectAndCopyHeaderFilesFromBuiltFrameworksAsync = async (
       return headers;
     };
 
-    const headerFiles = await collectHeadersRecursively(targetHeaderFilesPath);
-
-    // Check if this target has a moduleName that differs from the product name
-    const moduleName = target.moduleName ? target.moduleName : product.name;
     const useSubdirectory = moduleName !== product.name;
+    const headerSourcesByDestination = new Map<string, string>();
+    for (const sourceHeaderFile of await collectHeadersRecursively(targetHeaderFilesPath)) {
+      const headerFile =
+        strippedModulePrefix && sourceHeaderFile.startsWith(strippedModulePrefix)
+          ? sourceHeaderFile.slice(strippedModulePrefix.length)
+          : sourceHeaderFile;
+      const destination = path.join(useSubdirectory ? moduleName : '', headerFile);
+      const sourcePath = path.join(targetHeaderFilesPath, sourceHeaderFile);
+      const collidingSourcePath = headerSourcePathsByCaseFoldedDestination.get(
+        destination.toLowerCase()
+      );
+      if (collidingSourcePath) {
+        throw new Error(
+          `Could not compose the Headers folder of ${product.name}: ` +
+            `${collidingSourcePath} and ${sourcePath} both map to ${path.join('Headers', destination)}. ` +
+            `Headers of all targets of a product are copied into one Headers folder, and headers in ` +
+            `include/${moduleName}/ are copied without that folder, so two headers with the same ` +
+            `resulting path collide. Paths that differ only in letter case also collide on a ` +
+            `case-insensitive volume. Rename or move one of them.`
+        );
+      }
+      headerSourcePathsByCaseFoldedDestination.set(destination.toLowerCase(), sourcePath);
+      headerSourcesByDestination.set(headerFile, sourceHeaderFile);
+    }
 
     // Check if this target has moduleMapContent with 'textual header' - if so, mark the module
     // as needing textual headers in the final framework modulemap
@@ -1058,8 +1272,8 @@ const collectAndCopyHeaderFilesFromBuiltFrameworksAsync = async (
       spinner.info(`Target ${target.name} uses textual headers for module ${moduleName}`);
     }
 
-    for (const headerFile of headerFiles) {
-      const sourceHeaderFilePath = path.join(targetHeaderFilesPath, headerFile);
+    for (const [headerFile, sourceHeaderFile] of headerSourcesByDestination) {
+      const sourceHeaderFilePath = path.join(targetHeaderFilesPath, sourceHeaderFile);
       let destHeaderFilePath: string;
 
       spinner.info(`Copying header file ${path.basename(headerFile)}...`);
@@ -1282,23 +1496,20 @@ const copySwiftModuleInterfacesAsync = async (
 };
 
 /**
- * Post-processes a .swiftinterface file to:
- * 1. Remap internal SPM target names to their product names
- *    (e.g., ExpoModulesCore_ios_objc -> ExpoModulesCore)
+ * Rewrites references to internal SPM target modules in a `.swiftinterface` so they name the
+ * product module instead (e.g., ExpoModulesCoreObjC -> ExpoModulesCore). Internal targets
+ * only exist while the product is built; consumers can only see the product module.
  *
- * @param swiftInterfaceFilePath Path to the .swiftinterface file
+ * @param content Contents of the .swiftinterface file
  * @param spmConfig SPM configuration containing product/target mappings
+ * @returns The rewritten contents, or `content` unchanged when nothing matched
  */
-const fixSwiftInterfaceModuleReferencesAsync = async (
-  swiftInterfaceFilePath: string,
+export function rewriteInternalTargetModuleReferences(
+  content: string,
   spmConfig: SPMConfig
-): Promise<void> => {
-  // Read the swiftinterface file
-  let content = await fs.readFile(swiftInterfaceFilePath, 'utf8');
-  let modified = false;
+): string {
+  let rewritten = content;
 
-  // Remap internal SPM target imports to product names
-  // e.g., @_exported import ExpoModulesCore_ios_objc -> @_exported import ExpoModulesCore
   for (const product of spmConfig.products) {
     for (const target of product.targets) {
       if (target.name === product.name) {
@@ -1307,44 +1518,45 @@ const fixSwiftInterfaceModuleReferencesAsync = async (
 
       // Replace @_exported import statements
       const exportedImportPattern = new RegExp(`^@_exported import ${target.name}\\s*$`, 'gm');
-      const exportedReplaced = content.replace(
-        exportedImportPattern,
-        `@_exported import ${product.name}`
-      );
-      if (exportedReplaced !== content) {
-        content = exportedReplaced;
-        modified = true;
-      }
+      rewritten = rewritten.replace(exportedImportPattern, `@_exported import ${product.name}`);
 
       // Replace regular import statements
       const importPattern = new RegExp(`^import ${target.name}\\s*$`, 'gm');
-      const importReplaced = content.replace(importPattern, `import ${product.name}`);
-      if (importReplaced !== content) {
-        content = importReplaced;
-        modified = true;
-      }
+      rewritten = rewritten.replace(importPattern, `import ${product.name}`);
 
-      // Replace module-qualified type references
-      // e.g., ExpoModulesCore_ios_objc.TypeName -> ExpoModulesCore.TypeName
-      const qualifiedPattern = new RegExp(`\\b${target.name}\\.`, 'g');
-      const qualifiedReplaced = content.replace(qualifiedPattern, `${product.name}.`);
-      if (qualifiedReplaced !== content) {
-        content = qualifiedReplaced;
-        modified = true;
-      }
+      // Replace module-qualified type references, in both the `Target.TypeName` form and the
+      // `Target::TypeName` module selector Swift 6.4 prints. The matched separator is echoed
+      // back so the rewritten reference keeps the form the rest of the interface uses.
+      const qualifiedPattern = new RegExp(`\\b${target.name}(::|\\.)`, 'g');
+      rewritten = rewritten.replace(qualifiedPattern, `${product.name}$1`);
     }
   }
 
-  // Write back if modified
-  if (modified) {
-    await fs.writeFile(swiftInterfaceFilePath, content, 'utf8');
+  return rewritten;
+}
+
+/**
+ * Rewrites a .swiftinterface file in place, writing it back only when something changed.
+ *
+ * @param swiftInterfaceFilePath Path to the .swiftinterface file
+ * @param spmConfig SPM configuration containing product/target mappings
+ */
+const fixSwiftInterfaceModuleReferencesAsync = async (
+  swiftInterfaceFilePath: string,
+  spmConfig: SPMConfig
+): Promise<void> => {
+  const content = await fs.readFile(swiftInterfaceFilePath, 'utf8');
+  const rewritten = rewriteInternalTargetModuleReferences(content, spmConfig);
+
+  if (rewritten !== content) {
+    await fs.writeFile(swiftInterfaceFilePath, rewritten, 'utf8');
   }
 };
 
 /**
  * Post-processes a generated ProductName-Swift.h header to remove or fix internal SPM
  * module imports. The generated header may contain @import statements for internal SPM
- * target modules (e.g., @import ExpoModulesCore_ios_objc) that don't exist when the
+ * target modules (e.g., @import ExpoModulesCoreObjC) that don't exist when the
  * framework is consumed via CocoaPods.
  *
  * @param swiftHeaderPath Path to the ProductName-Swift.h file
@@ -1394,7 +1606,9 @@ const fixObjCSwiftHeaderModuleReferencesAsync = async (
     }
   }
 
-  // Remove @import React - React.xcframework has VFS overlays that cause issues
+  // A `React` clang module only exists for consumers that install React Native as the prebuilt
+  // React.xcframework; a source build vends `React_Core` instead. Shipping the import in a public
+  // header would make those consumers fail to compile it.
   const reactImportPattern = /^@import React;\s*$/gm;
   const reactReplaced = content.replace(reactImportPattern, '// Removed: @import React;');
   if (reactReplaced !== content) {

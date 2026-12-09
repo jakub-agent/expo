@@ -1,6 +1,10 @@
 import type { ExpoConfig } from '@expo/config';
 
-import { createCorsMiddleware, _isLocalHostname } from '../CorsMiddleware';
+import {
+  createCorsMiddleware,
+  createWebSocketOriginValidator,
+  _isLocalHostname,
+} from '../CorsMiddleware';
 import type { ServerNext, ServerRequest, ServerResponse } from '../server.types';
 
 describe(createCorsMiddleware, () => {
@@ -56,6 +60,42 @@ describe(createCorsMiddleware, () => {
     );
     expect(next).toHaveBeenCalled();
     expect(next.mock.calls[0][0]).not.toBeInstanceOf(Error);
+  });
+
+  it('should allow requests from origin same as the forwarded host', () => {
+    const origin = 'https://proxy.test';
+    middleware(
+      asRequest({
+        url: 'http://localhost:8081/',
+        headers: {
+          host: 'localhost:8081',
+          origin,
+          forwarded: 'host=proxy.test;proto=https',
+        },
+      }),
+      res,
+      next
+    );
+    expect(next).toHaveBeenCalled();
+    expect(next.mock.calls[0][0]).not.toBeInstanceOf(Error);
+    // The dev server is the origin here, so it doesn't widen CORS beyond the browser's default.
+    expect(resHeaders['Access-Control-Allow-Origin']).toBeUndefined();
+  });
+
+  it('should reject requests from an origin other than the forwarded host', () => {
+    middleware(
+      asRequest({
+        url: 'http://localhost:8081/',
+        headers: {
+          host: 'localhost:8081',
+          origin: 'https://evil.test',
+          forwarded: 'host=proxy.test;proto=https',
+        },
+      }),
+      res,
+      next
+    );
+    expect(next.mock.calls[0][0]).toBeInstanceOf(Error);
   });
 
   it('should allow CORS from devtools://devtools', () => {
@@ -156,6 +196,51 @@ describe(createCorsMiddleware, () => {
   });
 });
 
+describe(createWebSocketOriginValidator, () => {
+  const isAllowedOrigin = createWebSocketOriginValidator({
+    name: 'test',
+    slug: 'test',
+    extra: { router: { origin: 'https://app.example.com' } },
+  });
+  const asRequest = (headers: Record<string, string>) => ({ headers }) as ServerRequest;
+
+  it.each([
+    ['a client without an Origin header', { host: 'localhost:8081' }],
+    ['the dev server origin', { host: 'localhost:8081', origin: 'http://localhost:8081' }],
+    [
+      'the dev server LAN origin',
+      { host: '192.168.1.10:8081', origin: 'http://192.168.1.10:8081' },
+    ],
+    [
+      'the forwarded host of a tunnel',
+      {
+        host: 'localhost:8081',
+        origin: 'https://abc.exp.direct',
+        forwarded: 'host=abc.exp.direct;proto=https',
+      },
+    ],
+    ["expo-router's origin", { host: 'localhost:8081', origin: 'https://app.example.com' }],
+    ['Chrome DevTools', { host: 'localhost:8081', origin: 'devtools://devtools' }],
+  ])('allows %s', (_name, headers) => {
+    expect(isAllowedOrigin(asRequest(headers))).toBe(true);
+  });
+
+  it.each([
+    [
+      'a page on another localhost port',
+      { host: 'localhost:8081', origin: 'http://localhost:3000' },
+    ],
+    [
+      'a 127.0.0.1 page for a localhost host',
+      { host: 'localhost:8081', origin: 'http://127.0.0.1:8081' },
+    ],
+    ['another site', { host: 'localhost:8081', origin: 'https://evil.example' }],
+    ['an opaque origin', { host: 'localhost:8081', origin: 'null' }],
+  ])('rejects %s', (_name, headers) => {
+    expect(isAllowedOrigin(asRequest(headers))).toBe(false);
+  });
+});
+
 describe(_isLocalHostname, () => {
   it('accepts localhost', () => {
     expect(_isLocalHostname('localhost')).toBe(true);
@@ -183,5 +268,10 @@ describe(_isLocalHostname, () => {
   it('rejects other hostnames', () => {
     expect(_isLocalHostname('localghost')).toBe(false);
     expect(_isLocalHostname('example.com')).toBe(false);
+  });
+
+  it('rejects dot-free hostnames that merely start with 127', () => {
+    expect(_isLocalHostname('127a1b1c1')).toBe(false);
+    expect(_isLocalHostname('127x999x999x999')).toBe(false);
   });
 });

@@ -1,18 +1,26 @@
 'use client';
 
-import { useSyncExternalStore } from 'react';
+import { use } from 'react';
 
 import { usePreviewInfo } from '../link/preview/PreviewRouteContext';
 import type { UrlObject } from './getRouteInfoFromState';
-import { routeInfoSubscribe } from './routeInfoCache';
-import { store } from './store';
+import { RouteInfoContext, RouteInfoFieldContexts, type RouteInfoFields } from './routeInfoContext';
+
+const defaultPreviewFields: RouteInfoFields = { pathname: '', segments: [], params: {} };
+
+export function useRouteInfoField<Field extends keyof RouteInfoFields>(
+  field: Field
+): RouteInfoFields[Field] {
+  const preview = usePreviewInfo();
+  if (preview.isPreview) {
+    const previewFields: Partial<RouteInfoFields> = preview;
+    return previewFields[field] ?? defaultPreviewFields[field];
+  }
+  return use(RouteInfoFieldContexts[field]);
+}
 
 export function useRouteInfo(): UrlObject {
-  const routeInfo = useSyncExternalStore(
-    routeInfoSubscribe,
-    store.getRouteInfo,
-    store.getRouteInfo
-  );
+  const routeInfo = use(RouteInfoContext);
   const { isPreview, segments, params, pathname } = usePreviewInfo();
   if (isPreview) {
     return {

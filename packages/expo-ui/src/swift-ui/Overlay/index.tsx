@@ -1,8 +1,8 @@
 import { requireNativeView } from 'expo';
 
 import { Slot } from '../SlotView';
-import { createViewModifierEventListener } from '../modifiers/utils';
 import { type Alignment, type CommonViewModifierProps } from '../types';
+import { withModifiers } from '../utils';
 
 export interface OverlayProps extends CommonViewModifierProps {
   children: React.ReactNode;
@@ -25,13 +25,5 @@ function OverlayContent(props: { children: React.ReactNode }) {
 Overlay.Content = OverlayContent;
 
 export function Overlay(props: OverlayProps) {
-  const { modifiers, children, ...restProps } = props;
-
-  return (
-    <OverlayNativeView
-      {...(modifiers ? createViewModifierEventListener(modifiers) : undefined)}
-      {...restProps}>
-      {children}
-    </OverlayNativeView>
-  );
+  return <OverlayNativeView {...withModifiers(props)} />;
 }

@@ -1,6 +1,8 @@
-import { screen, within } from '@testing-library/react-native';
+import { act, screen, within } from '@testing-library/react-native';
+import { StrictMode } from 'react';
 import { Text, View } from 'react-native';
 
+import { router } from '../../../imperative-api';
 import { renderRouter } from '../../../testing-library';
 import Stack from '../../StackClient';
 
@@ -35,14 +37,22 @@ const { ScreenStackItem } = jest.requireMock(
 ) as typeof import('react-native-screens');
 const MockedScreenStackItem = ScreenStackItem as jest.MockedFunction<typeof ScreenStackItem>;
 
+// Route keys have the form `<name>:<index>-<id>`.
+function lastHeaderRightItems(routeName: string) {
+  const call = MockedScreenStackItem.mock.calls.findLast(([props]) =>
+    props.screenId.startsWith(`${routeName}:`)
+  );
+  return call?.[0].headerConfig?.headerRightBarButtonItems;
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
 });
 
 describe('Stack.Toolbar integration tests', () => {
   describe('bottom placement', () => {
-    it('renders RouterToolbarHost', () => {
-      renderRouter({
+    it('renders RouterToolbarHost', async () => {
+      await renderRouter({
         index: () => (
           <>
             <Stack.Toolbar placement="bottom">
@@ -58,8 +68,8 @@ describe('Stack.Toolbar integration tests', () => {
       expect(MockedRouterToolbarHost).toHaveBeenCalled();
     });
 
-    it('renders toolbar items inside RouterToolbarHost', () => {
-      renderRouter({
+    it('renders toolbar items inside RouterToolbarHost', async () => {
+      await renderRouter({
         index: () => (
           <>
             <Stack.Toolbar placement="bottom">
@@ -78,8 +88,8 @@ describe('Stack.Toolbar integration tests', () => {
       expect(within(host).getAllByTestId('RouterToolbarItem')).toHaveLength(3);
     });
 
-    it('defaults to bottom placement when no placement specified', () => {
-      renderRouter({
+    it('defaults to bottom placement when no placement specified', async () => {
+      await renderRouter({
         index: () => (
           <>
             <Stack.Toolbar>
@@ -94,8 +104,8 @@ describe('Stack.Toolbar integration tests', () => {
       expect(screen.getByTestId('RouterToolbarHost')).toBeVisible();
     });
 
-    it('renders multiple buttons with correct icons', () => {
-      renderRouter({
+    it('renders multiple buttons with correct icons', async () => {
+      await renderRouter({
         index: () => (
           <>
             <Stack.Toolbar placement="bottom">
@@ -133,9 +143,9 @@ describe('Stack.Toolbar integration tests', () => {
       consoleErrorSpy.mockRestore();
     });
 
-    it('throws error when toolbar is nested inside another toolbar', () => {
-      expect(() => {
-        renderRouter({
+    it('throws error when toolbar is nested inside another toolbar', async () => {
+      await expect(async () => {
+        await renderRouter({
           index: () => (
             <>
               <Stack.Toolbar placement="bottom">
@@ -147,13 +157,13 @@ describe('Stack.Toolbar integration tests', () => {
             </>
           ),
         });
-      }).toThrow('Stack.Toolbar cannot be nested inside another Stack.Toolbar.');
+      }).rejects.toThrow('Stack.Toolbar cannot be nested inside another Stack.Toolbar.');
     });
   });
 
   describe('toolbar from page component', () => {
-    it('renders bottom toolbar from page', () => {
-      renderRouter({
+    it('renders bottom toolbar from page', async () => {
+      await renderRouter({
         _layout: () => <Stack />,
         index: () => (
           <>
@@ -171,8 +181,8 @@ describe('Stack.Toolbar integration tests', () => {
   });
 
   describe('left/right placement from layout', () => {
-    it('passes headerLeftBarButtonItems to ScreenStackItem for left toolbar', () => {
-      renderRouter({
+    it('passes headerLeftBarButtonItems to ScreenStackItem for left toolbar', async () => {
+      await renderRouter({
         _layout: () => (
           <Stack>
             <Stack.Screen name="index">
@@ -195,8 +205,32 @@ describe('Stack.Toolbar integration tests', () => {
       });
     });
 
-    it('passes headerRightBarButtonItems to ScreenStackItem for right toolbar', () => {
-      renderRouter({
+    it('forwards axisBehavior to headerRightBarButtonItems for a right toolbar', async () => {
+      await renderRouter({
+        _layout: () => (
+          <Stack>
+            <Stack.Screen name="index">
+              <Stack.Toolbar placement="right">
+                <Stack.Toolbar.Button icon="questionmark.circle" axisBehavior="horizontalOnly">
+                  Help
+                </Stack.Toolbar.Button>
+              </Stack.Toolbar>
+            </Stack.Screen>
+          </Stack>
+        ),
+        index: () => <View testID="index" />,
+      });
+
+      expect(screen.getByTestId('index')).toBeVisible();
+
+      const items = MockedScreenStackItem.mock.calls[0]![0].headerConfig?.headerRightBarButtonItems;
+      expect(items?.[0]).toMatchObject({
+        axisBehavior: 'horizontalOnly',
+      });
+    });
+
+    it('passes headerRightBarButtonItems to ScreenStackItem for right toolbar', async () => {
+      await renderRouter({
         _layout: () => (
           <Stack>
             <Stack.Screen name="index">
@@ -219,8 +253,8 @@ describe('Stack.Toolbar integration tests', () => {
       });
     });
 
-    it('passes both left and right items to ScreenStackItem', () => {
-      renderRouter({
+    it('passes both left and right items to ScreenStackItem', async () => {
+      await renderRouter({
         _layout: () => (
           <Stack>
             <Stack.Screen name="index">
@@ -255,8 +289,8 @@ describe('Stack.Toolbar integration tests', () => {
       });
     });
 
-    it('renders custom left content for asChild left toolbar', () => {
-      renderRouter({
+    it('renders custom left content for asChild left toolbar', async () => {
+      await renderRouter({
         _layout: () => (
           <Stack>
             <Stack.Screen name="index">
@@ -273,8 +307,8 @@ describe('Stack.Toolbar integration tests', () => {
       expect(screen.getByTestId('custom-left')).toBeVisible();
     });
 
-    it('renders custom right content for asChild right toolbar', () => {
-      renderRouter({
+    it('renders custom right content for asChild right toolbar', async () => {
+      await renderRouter({
         _layout: () => (
           <Stack>
             <Stack.Screen name="index">
@@ -303,8 +337,8 @@ describe('Stack.Toolbar integration tests', () => {
       consoleSpy.mockRestore();
     });
 
-    it('warns about invalid children in left/right placement', () => {
-      renderRouter({
+    it('warns about invalid children in left/right placement', async () => {
+      await renderRouter({
         _layout: () => (
           <Stack>
             <Stack.Screen name="index">
@@ -335,9 +369,9 @@ describe('Stack.Toolbar integration tests', () => {
       consoleErrorSpy.mockRestore();
     });
 
-    it('throws error when bottom toolbar is in layout', () => {
-      expect(() => {
-        renderRouter({
+    it('throws error when bottom toolbar is in layout', async () => {
+      await expect(async () => {
+        await renderRouter({
           _layout: () => (
             <Stack>
               <Stack.Screen name="index">
@@ -349,13 +383,15 @@ describe('Stack.Toolbar integration tests', () => {
           ),
           index: () => <View testID="index" />,
         });
-      }).toThrow('Stack.Toolbar with placement="bottom" cannot be used inside Stack.Screen');
+      }).rejects.toThrow(
+        'Stack.Toolbar with placement="bottom" cannot be used inside Stack.Screen'
+      );
     });
   });
 
   describe('screen with toolbar and other components', () => {
-    it('passes title and toolbar items to ScreenStackItem', () => {
-      renderRouter({
+    it('passes title and toolbar items to ScreenStackItem', async () => {
+      await renderRouter({
         _layout: () => (
           <Stack>
             <Stack.Screen name="index">
@@ -382,8 +418,8 @@ describe('Stack.Toolbar integration tests', () => {
       });
     });
 
-    it('passes back button config and toolbar items to ScreenStackItem', () => {
-      renderRouter({
+    it('passes back button config and toolbar items to ScreenStackItem', async () => {
+      await renderRouter({
         _layout: () => (
           <Stack>
             <Stack.Screen name="index">
@@ -408,6 +444,162 @@ describe('Stack.Toolbar integration tests', () => {
         type: 'button',
         icon: { type: 'sfSymbol', name: 'gear' },
       });
+    });
+  });
+
+  describe('route hidden by Activity', () => {
+    it('keeps toolbar items while Activity hides the route', async () => {
+      await renderRouter({
+        _layout: () => <Stack activityEnabled={1} />,
+        index: () => (
+          <>
+            <Stack.Toolbar placement="right">
+              <Stack.Toolbar.Button icon="star" />
+            </Stack.Toolbar>
+            <Stack.Toolbar>
+              <Stack.Toolbar.Button icon="heart" />
+            </Stack.Toolbar>
+            <View testID="index" />
+          </>
+        ),
+        other: () => <View testID="other" />,
+      });
+
+      await act(() => router.push('/other'));
+
+      expect(screen.getByTestId('index', { includeHiddenElements: true })).not.toBeVisible();
+      expect(lastHeaderRightItems('index')).toEqual([
+        expect.objectContaining({ type: 'button', icon: { type: 'sfSymbol', name: 'star' } }),
+      ]);
+      expect(
+        screen.getAllByTestId('RouterToolbarItem', { includeHiddenElements: true })
+      ).toHaveLength(1);
+
+      await act(() => router.back());
+
+      expect(screen.getByTestId('index')).toBeVisible();
+      expect(lastHeaderRightItems('index')).toEqual([
+        expect.objectContaining({ type: 'button', icon: { type: 'sfSymbol', name: 'star' } }),
+      ]);
+      expect(screen.getAllByTestId('RouterToolbarItem')).toHaveLength(1);
+      expect(MockedRouterToolbarItem).toHaveBeenLastCalledWith(
+        expect.objectContaining({ systemImageName: 'heart' }),
+        undefined
+      );
+    });
+
+    it('keeps toolbar items while Activity hides the route in a transition', async () => {
+      await renderRouter({
+        _layout: () => <Stack activityEnabled={1} />,
+        index: () => (
+          <>
+            <Stack.Toolbar placement="right">
+              <Stack.Toolbar.Button icon="star" />
+            </Stack.Toolbar>
+            <Stack.Toolbar>
+              <Stack.Toolbar.Button icon="heart" />
+            </Stack.Toolbar>
+            <View testID="index" />
+          </>
+        ),
+        other: () => <View testID="other" />,
+      });
+
+      await act(() => router.push('/other', { inTransition: true }));
+
+      expect(screen.getByTestId('index', { includeHiddenElements: true })).not.toBeVisible();
+      expect(lastHeaderRightItems('index')).toEqual([
+        expect.objectContaining({ type: 'button', icon: { type: 'sfSymbol', name: 'star' } }),
+      ]);
+
+      await act(() => router.back({ inTransition: true }));
+
+      expect(screen.getByTestId('index')).toBeVisible();
+      expect(lastHeaderRightItems('index')).toEqual([
+        expect.objectContaining({ type: 'button', icon: { type: 'sfSymbol', name: 'star' } }),
+      ]);
+      expect(screen.getAllByTestId('RouterToolbarItem')).toHaveLength(1);
+
+      await act(() => router.push('/other', { inTransition: true }));
+      await act(() => router.back({ inTransition: true }));
+
+      expect(lastHeaderRightItems('index')).toEqual([
+        expect.objectContaining({ type: 'button', icon: { type: 'sfSymbol', name: 'star' } }),
+      ]);
+    });
+
+    it('keeps toolbar items while Activity hides the route in StrictMode', async () => {
+      await renderRouter({
+        _layout: () => (
+          <StrictMode>
+            <Stack activityEnabled={1} />
+          </StrictMode>
+        ),
+        index: () => (
+          <>
+            <Stack.Toolbar placement="right">
+              <Stack.Toolbar.Button icon="star" />
+            </Stack.Toolbar>
+            <View testID="index" />
+          </>
+        ),
+        other: () => <View testID="other" />,
+      });
+
+      await act(() => router.push('/other'));
+
+      expect(lastHeaderRightItems('index')).toEqual([
+        expect.objectContaining({ type: 'button', icon: { type: 'sfSymbol', name: 'star' } }),
+      ]);
+
+      await act(() => router.back());
+
+      expect(lastHeaderRightItems('index')).toEqual([
+        expect.objectContaining({ type: 'button', icon: { type: 'sfSymbol', name: 'star' } }),
+      ]);
+    });
+
+    it('sets toolbar items of a route hidden from its first render', async () => {
+      await renderRouter(
+        {
+          _layout: {
+            unstable_settings: { anchor: 'index' },
+            default: () => <Stack activityEnabled={1} />,
+          },
+          index: () => (
+            <>
+              <Stack.Toolbar placement="right">
+                <Stack.Toolbar.Button icon="star" />
+              </Stack.Toolbar>
+              <Stack.Toolbar>
+                <Stack.Toolbar.Button icon="heart" />
+              </Stack.Toolbar>
+              <View testID="index" />
+            </>
+          ),
+          other: () => <View testID="other" />,
+        },
+        { initialUrl: '/other' }
+      );
+
+      expect(screen.getByTestId('index', { includeHiddenElements: true })).not.toBeVisible();
+      // A hidden subtree runs no layout effects, so header items register only once shown.
+      expect(lastHeaderRightItems('index')).toBeUndefined();
+      expect(
+        screen.getAllByTestId('RouterToolbarItem', { includeHiddenElements: true })
+      ).toHaveLength(1);
+
+      await act(() => router.back());
+
+      expect(screen.getByTestId('index')).toBeVisible();
+      expect(lastHeaderRightItems('index')).toEqual([
+        expect.objectContaining({ type: 'button', icon: { type: 'sfSymbol', name: 'star' } }),
+      ]);
+      expect(screen.getAllByTestId('RouterToolbarItem')).toHaveLength(1);
+      expect(MockedRouterToolbarItem).toHaveBeenLastCalledWith(
+        expect.objectContaining({ systemImageName: 'heart' }),
+        undefined
+      );
     });
   });
 });

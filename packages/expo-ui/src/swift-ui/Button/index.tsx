@@ -2,16 +2,18 @@ import { requireNativeView } from 'expo';
 import { type SFSymbol } from 'sf-symbols-typescript';
 
 import { type ViewEvent } from '../../types';
-import { createViewModifierEventListener } from '../modifiers/utils';
 import { type CommonViewModifierProps } from '../types';
+import { withModifiers } from '../utils';
 
 /**
  * The role of the button.
  * - `default` - The default button role.
  * - `cancel` - A button that cancels the current operation.
  * - `destructive` - A button that deletes data or performs a destructive action.
+ * - `close` - A button that closes the view it is presented in. Given no `label` and no children,
+ *   the system draws it as an xmark.
  */
-export type ButtonRole = 'default' | 'cancel' | 'destructive';
+export type ButtonRole = 'default' | 'cancel' | 'destructive' | 'close';
 
 export interface ButtonProps extends CommonViewModifierProps {
   /**
@@ -71,17 +73,10 @@ const ButtonNativeView: React.ComponentType<NativeButtonProps> = requireNativeVi
  * ```
  */
 export function Button(props: ButtonProps) {
-  const { label, children, onPress, modifiers, ...restProps } = props;
-
-  const baseProps = {
-    ...restProps,
-    modifiers,
-    ...(modifiers ? createViewModifierEventListener(modifiers) : undefined),
-    onButtonPress: onPress,
-  };
+  const { label, children, onPress, ...restProps } = props;
 
   return (
-    <ButtonNativeView {...baseProps} label={label}>
+    <ButtonNativeView {...withModifiers(restProps)} onButtonPress={onPress} label={label}>
       {children}
     </ButtonNativeView>
   );

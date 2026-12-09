@@ -35,7 +35,7 @@ Pod::Spec.new do |s|
   s.static_framework = true
   s.source_files   = 'ios/**/*.{h,m,mm,swift,cpp}'
   s.preserve_paths = 'ios/**/*.{h,m,mm,swift}'
-  s.exclude_files  = 'ios/Unsafe/**/*.{h,m,mm,swift,cpp}', 'ios/Tests/**/*.{h,m,swift}'
+  s.exclude_files  = 'ios/EXDevLauncherTests/**/*.{h,m,swift}'
   s.requires_arc   = true
   s.header_dir     = 'EXDevLauncher'
 
@@ -45,29 +45,31 @@ Pod::Spec.new do |s|
     ]
   }
 
-  new_arch_enabled = ENV['RCT_NEW_ARCH_ENABLED'] == '1'
-
   other_c_flags = "$(inherited) -DREACT_NATIVE_TARGET_VERSION=#{reactNativeTargetVersion}"
   if ENV['USE_HERMES'] == nil || ENV['USE_HERMES'] == '1'
     other_c_flags += ' -DUSE_HERMES'
   end
-  other_swift_flags = "$(inherited)"
-  unless ENV['EX_DEV_CLIENT_NETWORK_INSPECTOR'] == 'false'
-    other_swift_flags += ' -DEX_DEV_CLIENT_NETWORK_INSPECTOR'
-  end
-
-  if new_arch_enabled
-    other_c_flags += ' -DRN_FABRIC_ENABLED -DRCT_NEW_ARCH_ENABLED'
+  base_swift_flags = "$(inherited) -enable-upcoming-feature ImportObjcForwardDeclarations"
+  # expo-build-properties writes this property beside the Info.plist key, for older dev launchers.
+  if ENV['EX_DEV_CLIENT_NETWORK_INSPECTOR'] == 'false'
+    app_info_plists = Dir.glob(File.join(Pod::Config.instance.project_root.to_s, '*', 'Info.plist'))
+    unless app_info_plists.any? { |path| File.read(path).include?('<key>EXDevClientNetworkInspector</key>') }
+      Pod::UI.warn "expo-dev-launcher: EX_DEV_CLIENT_NETWORK_INSPECTOR=false no longer turns off the network inspector, " \
+        "because expo-dev-launcher now reads the EXDevClientNetworkInspector key of the app's Info.plist at runtime. " \
+        "With expo-build-properties, run `npx expo prebuild`, which writes the key. " \
+        "Otherwise, add EXDevClientNetworkInspector to Info.plist as a Boolean set to NO. " \
+        "If Info.plist already sets the key, ignore this warning."
+    end
   end
 
   s.xcconfig = {
-    'GCC_PREPROCESSOR_DEFINITIONS' => "EX_DEV_LAUNCHER_VERSION=#{s.version}",
     'OTHER_CFLAGS' => other_c_flags,
   }
+  # C-family only: keeping it out of GCC_PREPROCESSOR_DEFINITIONS keeps it away from the Swift Clang importer.
+  s.compiler_flags = "-DEX_DEV_LAUNCHER_VERSION=#{s.version}"
 
   header_search_paths = [
     '"$(PODS_ROOT)/Headers/Private/React-Core"',
-    '"${PODS_ROOT}/Headers/Public/RNReanimated"',
     '"$(PODS_CONFIGURATION_BUILD_DIR)/EXManifests/Swift Compatibility Header"',
     '"$(PODS_CONFIGURATION_BUILD_DIR)/EXUpdatesInterface/Swift Compatibility Header"',
   ]
@@ -92,9 +94,8 @@ Pod::Spec.new do |s|
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
     'OTHER_CFLAGS[config=*Debug*]' => other_c_flags,
-    'OTHER_SWIFT_FLAGS[config=*Debug*]' => other_swift_flags,
+    'OTHER_SWIFT_FLAGS' => base_swift_flags,
     'HEADER_SEARCH_PATHS' => header_search_paths.join(' '),
-    'FRAMEWORK_SEARCH_PATHS' => '"${PODS_CONFIGURATION_BUILD_DIR}/RNReanimated"',
     "CLANG_CXX_LANGUAGE_STANDARD" => "c++20",
   }
 
@@ -109,7 +110,6 @@ Pod::Spec.new do |s|
   s.dependency "EXUpdatesInterface"
   s.dependency "expo-dev-menu"
   s.dependency "ExpoModulesCore"
-  s.dependency "ReactAppDependencyProvider"
   add_dependency(s, "React-jsinspector", :framework_name => 'jsinspector_modern')
 
   unless defined?(install_modules_dependencies)
@@ -119,30 +119,12 @@ Pod::Spec.new do |s|
   end
   install_modules_dependencies(s)
 
-  s.subspec 'Unsafe' do |unsafe|
-    unsafe.source_files = 'ios/Unsafe/**/*.{h,m,mm,swift,cpp}'
-    unsafe.compiler_flags = '-x objective-c++ -std=c++20 -fno-objc-arc' # Disable Automatic Reference Counting
-  end
-
-  s.subspec 'Main' do |main|
-    main.dependency "expo-dev-launcher/Unsafe"
-  end
-
   s.test_spec 'Tests' do |test_spec|
-    test_spec.source_files = 'ios/Tests/**/*.{h,m,mm,swift}'
-    test_spec.dependency 'Quick'
-    test_spec.dependency 'Nimble'
+    test_spec.source_files = 'ios/EXDevLauncherTests/**/*.{h,m,mm,swift}'
     test_spec.dependency "React-CoreModules"
     test_spec.dependency "OHHTTPStubs"
     # ExpoModulesCore requires React-hermes or React-jsc in tests, add ExpoModulesTestCore for the underlying dependencies
     test_spec.dependency 'ExpoModulesTestCore'
-    # The linked static libs contain C++ but the test bundle has no C++ sources,
-    # so the C++ runtime must be linked explicitly
-    test_spec.pod_target_xcconfig = {
-      'OTHER_LDFLAGS' => '$(inherited) -lc++'
-    }
   end
-
-  s.default_subspec = 'Main'
 
 end

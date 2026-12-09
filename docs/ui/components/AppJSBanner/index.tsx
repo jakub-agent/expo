@@ -1,27 +1,24 @@
-import { Button, mergeClasses } from '@expo/styleguide';
+import { Button, mergeClasses, useLocalStorage } from '@expo/styleguide';
 import { ArrowUpRightIcon } from '@expo/styleguide-icons/outline/ArrowUpRightIcon';
 import { XIcon } from '@expo/styleguide-icons/outline/XIcon';
 import { isBefore } from 'date-fns/isBefore';
 import { useEffect, useState } from 'react';
 
-import { useLocalStorage } from '~/common/useLocalStorage';
+import { useIsHydrated } from '~/common/useIsHydrated';
 
 import { AppJSIcon } from './AppJSIcon';
 
 export function AppJSBanner() {
-  const [isLoaded, setIsLoaded] = useState(false);
+  const isLoaded = useIsHydrated();
   const [isOpen, setIsOpen] = useState(false);
   const [isAppJSBannerVisible, setIsAppJSBannerVisible] = useLocalStorage<boolean>({
     name: '2026-appjs-banner',
     defaultValue: true,
+    prefix: '@expo-docs/useLocalStorage/',
   });
 
   const appJSConfEndDate = new Date('2026-05-29');
   const showAppJSConfShoutout = isBefore(new Date(), appJSConfEndDate);
-
-  useEffect(function didMount() {
-    setIsLoaded(true);
-  }, []);
 
   useEffect(() => {
     if (isLoaded && isAppJSBannerVisible && showAppJSConfShoutout) {
@@ -54,7 +51,7 @@ export function AppJSBanner() {
       <div className="min-h-0 overflow-hidden">
         <div
           className={mergeClasses(
-            'relative mb-6 flex items-center justify-between gap-3 overflow-hidden rounded-lg px-6 py-4',
+            'relative mb-6 flex items-center justify-between gap-3 overflow-hidden rounded-3xl px-6 py-4',
             'bg-[#eef0ff] dark:bg-[#494CFC22]',
             'border border-[#494CFC] dark:border-[#3133b0]',
             'max-md:flex-wrap'
@@ -89,7 +86,7 @@ export function AppJSBanner() {
                 'dark:hocus:border-[#23257b] dark:hocus:bg-[#23257b]',
                 'hocus:border-[#7189ff] hocus:bg-[#7189ff]'
               )}>
-              Learn More
+              Learn more
             </Button>
             <Button
               size="xs"

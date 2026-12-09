@@ -1,7 +1,7 @@
 'use client';
 
 import type { GenerateMetadataFunction, LoaderFunction } from 'expo-server';
-import { createContext, use, type ComponentType, type PropsWithChildren } from 'react';
+import { createContext, use, useMemo, type ComponentType, type PropsWithChildren } from 'react';
 
 import { getContextKey } from './matchers';
 import { sortRoutesWithInitial, sortRoutes } from './sortRoutes';
@@ -37,8 +37,8 @@ export type RouteNode = {
   type: 'route' | 'api' | 'layout' | 'redirect' | 'rewrite';
   /** Load a route into memory. Returns the exports from a route. */
   loadRoute: () => LoadedRoute;
-  /** Loaded initial route name. */
-  initialRouteName?: string;
+  /** Last group in the layout path. Selects group-specific `unstable_settings` and the default anchor. */
+  groupName?: string;
   /** Nested routes */
   children: RouteNode[];
   /** Is the route a dynamic path */
@@ -70,7 +70,14 @@ const CurrentRouteContext = createContext<RouteNode | null>(null);
 export const SuspenseFallbackContext = createContext<
   ComponentType<SuspenseFallbackProps> | undefined
 >(undefined);
+/** This context carries the error boundary configured by the current layout or navigator. */
+export const ScreenErrorBoundaryContext = createContext<
+  ComponentType<ErrorBoundaryProps> | undefined
+>(undefined);
 export const LocalRouteParamsContext = createContext<object | undefined>({});
+// Route segments from the root to the current route. Unlike the context key, a shared group such as
+// `(one,two)` appears as the group this copy of the route belongs to, e.g. `(two)`.
+const RouteSegmentsContext = createContext<string[]>([]);
 
 if (process.env.NODE_ENV !== 'production') {
   CurrentRouteContext.displayName = 'RouteNode';
@@ -94,11 +101,22 @@ export type RouteProps = PropsWithChildren<{
   params: object | undefined;
 }>;
 
+export function useRouteSegments(): string[] {
+  return use(RouteSegmentsContext);
+}
+
 /** Provides the matching routes and filename to the children. */
 export function Route({ children, node, params }: RouteProps) {
+  const parentSegments = use(RouteSegmentsContext);
+  const segments = useMemo(
+    () => [...parentSegments, ...node.route.split('/').filter(Boolean)],
+    [parentSegments, node.route]
+  );
   return (
     <LocalRouteParamsContext.Provider value={params}>
-      <CurrentRouteContext.Provider value={node}>{children}</CurrentRouteContext.Provider>
+      <RouteSegmentsContext.Provider value={segments}>
+        <CurrentRouteContext.Provider value={node}>{children}</CurrentRouteContext.Provider>
+      </RouteSegmentsContext.Provider>
     </LocalRouteParamsContext.Provider>
   );
 }

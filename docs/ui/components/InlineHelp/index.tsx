@@ -5,15 +5,21 @@ import { InfoCircleDuotoneIcon } from '@expo/styleguide-icons/duotone/InfoCircle
 import { XSquareDuotoneIcon } from '@expo/styleguide-icons/duotone/XSquareDuotoneIcon';
 import {
   Children,
+  cloneElement,
   HTMLAttributes,
   isValidElement,
-  ReactElement,
   type ComponentType,
   type PropsWithChildren,
   type ReactNode,
 } from 'react';
 
 type CalloutType = 'default' | 'important' | 'warning' | 'error' | 'info' | 'info-light';
+
+const CALLOUT_ICONS: Partial<Record<CalloutType, ComponentType<HTMLAttributes<SVGSVGElement>>>> = {
+  warning: AlertTriangleDuotoneIcon,
+  important: AlertCircleDuotoneIcon,
+  error: XSquareDuotoneIcon,
+};
 
 type Props = PropsWithChildren<{
   type?: CalloutType;
@@ -38,24 +44,40 @@ const extractType = (childrenArray: ReactNode[]) => {
 };
 
 export const InlineHelp = ({ type = 'default', size = 'md', icon, children, className }: Props) => {
-  const content = Children.toArray(children).filter(child => isValidElement(child))[0];
+  const childrenArray = Children.toArray(children);
+  const content = childrenArray.find(child => isValidElement(child));
   const contentChildren = Children.toArray(
     isValidElement<PropsWithChildren>(content) && content?.props?.children
   );
 
   const extractedType = extractType(contentChildren);
-  const finalType = ['warning', 'error', 'info', 'important'].includes(extractedType)
+  const finalType: CalloutType = ['warning', 'error', 'info', 'important'].includes(extractedType)
     ? extractedType
     : type;
-  const Icon = icon ?? getCalloutIcon(finalType);
+  const Icon = icon ?? CALLOUT_ICONS[finalType] ?? InfoCircleDuotoneIcon;
+
+  // A type marker sits inside the first child, so drop the marker from that child and keep
+  // every later child. Rendering only the first child's remainder loses the rest of the callout.
+  const renderedChildren =
+    type === finalType
+      ? children
+      : childrenArray.map(child =>
+          child === content && isValidElement<PropsWithChildren>(child)
+            ? cloneElement(child, {
+                children: contentChildren.filter((_, index) => index !== 0),
+              })
+            : child
+        );
 
   return (
     <blockquote
       className={mergeClasses(
-        'mb-4 flex gap-2.5 rounded-md border border-default bg-subtle py-3 pr-4 pl-3.5 shadow-xs',
+        'mb-4 flex gap-2.5 rounded-3xl border border-default bg-subtle py-3 pr-4 pl-3.5 shadow-xs',
         size === 'sm' && 'gap-2 px-3 py-2.5',
         '[table_&]:last:mb-0',
         '[&_code]:bg-element',
+        '[&_a]:text-[#0c6ec4] [&_a:visited]:text-[#0c6ec4]',
+        'dark:[&_a]:text-link dark:[&_a:visited]:text-link',
         getCalloutColor(finalType),
         // TODO(simek): remove after migration to new components is completed
         '[&_p]:mb-0!',
@@ -77,7 +99,7 @@ export const InlineHelp = ({ type = 'default', size = 'md', icon, children, clas
           'last:mb-0',
           size === 'sm' && 'text-sm [&_code]:text-[90%] [&_p]:text-sm'
         )}>
-        {type === finalType ? children : contentChildren.filter((_, i) => i !== 0)}
+        {renderedChildren}
       </div>
     </blockquote>
   );
@@ -115,19 +137,6 @@ function getCalloutColor(type: CalloutType) {
       return mergeClasses('bg-default');
     default:
       return null;
-  }
-}
-
-function getCalloutIcon(type: CalloutType): (props: HTMLAttributes<SVGSVGElement>) => ReactElement {
-  switch (type) {
-    case 'warning':
-      return AlertTriangleDuotoneIcon;
-    case 'important':
-      return AlertCircleDuotoneIcon;
-    case 'error':
-      return XSquareDuotoneIcon;
-    default:
-      return InfoCircleDuotoneIcon;
   }
 }
 

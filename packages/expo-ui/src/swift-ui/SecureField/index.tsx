@@ -1,11 +1,12 @@
-import { requireNativeView } from 'expo';
+import { type SharedObject } from 'expo';
 import type { Ref } from 'react';
 
-import { getStateId, type ObservableState, useWorkletProp, worklets } from '../../State';
+import { type ObservableState, useWorkletProp, worklets } from '../../State';
+import { useHostedTextInput } from '../../keyboard';
 import type { ViewEvent } from '../../types';
 import { Slot } from '../SlotView';
-import { createViewModifierEventListener } from '../modifiers/utils';
 import type { CommonViewModifierProps } from '../types';
+import { requireExpoUIView, withModifiers } from '../utils';
 
 /**
  * Can be used for imperatively setting text and focus on the `SecureField` component.
@@ -26,7 +27,7 @@ export interface SecureFieldProps extends CommonViewModifierProps {
    * If omitted, the field manages its own internal state.
    */
   text?: ObservableState<string>;
-  /** Maximum number of characters allowed. Truncates natively as the user types. */
+  /** Maximum number of UTF-16 code units allowed, as JavaScript counts string length. Truncates natively as the user types. */
   maxLength?: number;
   /** If true, the secure field will be focused automatically when mounted. @default false */
   autoFocus?: boolean;
@@ -51,20 +52,13 @@ export interface SecureFieldProps extends CommonViewModifierProps {
   children?: React.ReactNode;
 }
 
-export type NativeSecureFieldProps = Omit<
-  SecureFieldProps,
-  'text' | 'onTextChange' | 'onFocusChange'
-> &
+type NativeSecureFieldProps = Omit<SecureFieldProps, 'onTextChange' | 'onFocusChange'> &
   ViewEvent<'onTextChange', { value: string }> &
   ViewEvent<'onFocusChange', { value: boolean }> & {
-    text?: number | null;
-    onTextChangeSync?: number | null;
+    onTextChangeSync?: SharedObject | null;
   };
 
-const SecureFieldNativeView: React.ComponentType<NativeSecureFieldProps> = requireNativeView(
-  'ExpoUI',
-  'SecureFieldView'
-);
+const SecureFieldNativeView = requireExpoUIView<NativeSecureFieldProps>('SecureFieldView');
 
 function Placeholder({ children }: { children: React.ReactNode }) {
   return <Slot name="placeholder">{children}</Slot>;
@@ -74,22 +68,25 @@ function Placeholder({ children }: { children: React.ReactNode }) {
  * Renders a SwiftUI `SecureField` for password input.
  */
 export function SecureField(props: SecureFieldProps) {
-  const { text, onTextChange, onFocusChange, modifiers, ...restProps } = props;
+  const { text, onTextChange, onFocusChange, ref, ...restProps } = props;
 
   const isWorklet = !!onTextChange && !!worklets?.isWorkletFunction?.(onTextChange);
   const workletCallback = useWorkletProp(isWorklet ? onTextChange : undefined, 'onTextChange');
+  // `blurOnUnmount`: a field left first responder while its row is removed makes UIKit
+  // assert ("refused to resign"); native teardown hooks run too late to clear SwiftUI's
+  // `@FocusState`. https://github.com/expo/expo/issues/49348
+  const hosted = useHostedTextInput<SecureFieldRef>(ref, onFocusChange, { blurOnUnmount: true });
 
   return (
     <SecureFieldNativeView
-      {...restProps}
-      modifiers={modifiers}
-      {...(modifiers ? createViewModifierEventListener(modifiers) : undefined)}
-      text={getStateId(text)}
-      onTextChangeSync={getStateId(workletCallback)}
+      {...withModifiers(restProps)}
+      ref={hosted.ref}
+      text={text}
+      onTextChangeSync={workletCallback}
       onTextChange={
         !isWorklet && onTextChange ? (event) => onTextChange(event.nativeEvent.value) : undefined
       }
-      onFocusChange={onFocusChange ? (event) => onFocusChange(event.nativeEvent.value) : undefined}
+      onFocusChange={(event) => hosted.onFocusChange(event.nativeEvent.value)}
     />
   );
 }

@@ -1,5 +1,5 @@
-import ExpoModulesCore
 import CryptoKit
+import ExpoModulesCore
 
 internal final class UnableToDownloadAssetException: GenericException<URL> {
   override var reason: String {
@@ -26,8 +26,9 @@ public class AssetModule: Module {
         return
       }
       guard let cacheFileId = md5Hash ?? getMD5Hash(fromURL: url),
-      let cachesDirectory = appContext?.fileSystem?.cachesDirectory,
-      let appContext = appContext else {
+        let cachesDirectory = appContext?.fileSystem?.cachesDirectory,
+        let appContext = appContext
+      else {
         promise.reject(UnableToDownloadAssetException(url))
         return
       }
@@ -75,11 +76,34 @@ public class AssetModule: Module {
       return
     }
 
-    let downloadTask = URLSession.shared.downloadTask(with: url) { urlOrNil, _, _ in
-      guard let fileURL = urlOrNil else {
+    // http(s) only. The download starts after `downloadAsync` has left the JS thread, and the
+    // native signature cannot take a request id, so this entry has no initiator.
+    let requestId = (url.scheme == "http" || url.scheme == "https") ? ExpoNetworkReporter.makeRequestId() : nil
+    let request = NSMutableURLRequest(url: url)
+    if let requestId {
+      ExpoNetworkReporter.mark(request, requestId: requestId)
+      ExpoNetworkReporter.shared.willSendRequest(requestId, request: request as URLRequest)
+    }
+
+    var downloadTask: URLSessionDownloadTask?
+    downloadTask = URLSession.shared.downloadTask(with: request as URLRequest) { fileURL, response, error in
+      if let requestId, let response {
+        ExpoNetworkReporter.shared.didReceiveResponse(requestId, response: response)
+      }
+      guard let fileURL else {
+        let cancelled = (error as NSError?)?.code == NSURLErrorCancelled
+        if let requestId {
+          ExpoNetworkReporter.shared.didFailLoading(requestId, cancelled: cancelled)
+        }
         promise.reject(UnableToDownloadAssetException(url))
         return
       }
+      // The bytes stay in the downloaded file. Reading them would pull large assets into the preview buffer.
+      if let requestId {
+        let byteCount = Int(downloadTask?.countOfBytesReceived ?? 0)
+        ExpoNetworkReporter.shared.didFinishLoading(requestId, encodedDataLength: byteCount)
+      }
+
       do {
         // the file may already exist, so we need to remove it first
         try? FileManager.default.removeItem(at: localUrl)
@@ -89,6 +113,6 @@ public class AssetModule: Module {
         promise.reject(UnableToSaveAssetToDirectoryException(localUrl))
       }
     }
-    downloadTask.resume()
+    downloadTask?.resume()
   }
 }

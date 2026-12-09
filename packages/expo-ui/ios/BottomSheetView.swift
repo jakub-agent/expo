@@ -3,11 +3,12 @@
 import SwiftUI
 import ExpoModulesCore
 
-final class BottomSheetProps: UIBaseViewProps {
-  @Field var isPresented: Bool = false
-  @Field var fitToContents: Bool = false
-  var onIsPresentedChange = EventDispatcher()
-  var onDismiss = EventDispatcher()
+@ViewProps(extending: ExpoUIViewProps.self)
+public struct BottomSheetProps {
+  var isPresented: Bool = false
+  var fitToContents: Bool = false
+  var onIsPresentedChange: (IsPresentedChangeEvent) -> Void
+  var onDismiss: () -> Void
 }
 
 struct SizePreferenceKey: PreferenceKey {
@@ -58,8 +59,8 @@ private struct BottomSheetSizeReader<Content: View>: View {
   }
 }
 
-struct BottomSheetView: ExpoSwiftUI.View {
-  @ObservedObject var props: BottomSheetProps
+@ExpoView<BottomSheetProps>
+public struct BottomSheetView: View {
   @State private var isPresented: Bool = false
   @State private var childrenSize: CGSize = .zero
 
@@ -69,10 +70,15 @@ struct BottomSheetView: ExpoSwiftUI.View {
   }
 
   @ViewBuilder
+  private func contentChildren() -> some View {
+    ForEach(children.withoutSlots()) { $0 }
+  }
+
+  @ViewBuilder
   private var sheetContent: some View {
     if props.fitToContents {
       let content = BottomSheetSizeReader(
-        content: Children(),
+        content: contentChildren(),
         onSizeChange: handleSizeChange
       )
       if #available(iOS 16.0, tvOS 16.0, *) {
@@ -81,24 +87,40 @@ struct BottomSheetView: ExpoSwiftUI.View {
         content
       }
     } else {
-      Children()
+      contentChildren()
     }
   }
 
-  var body: some View {
-    Rectangle().hidden()
+  @ViewBuilder
+  private var presentedContent: some View {
+    if let background = children.slot("presentationBackground") {
+      sheetContent.presentationBackground { background }
+    } else {
+      sheetContent
+    }
+  }
+
+  @ViewBuilder
+  private var anchor: some View {
+    if let anchorView = children.slot("anchor") {
+      anchorView
+    } else {
+      Color.clear.frame(width: 0, height: 0)
+    }
+  }
+
+  public var body: some View {
+    anchor
       .sheet(isPresented: $isPresented, onDismiss: {
         props.onDismiss()
       }) {
-        sheetContent
+        presentedContent
       }
       .onChange(of: isPresented, perform: { newIsPresented in
         if props.isPresented == newIsPresented {
           return
         }
-        props.onIsPresentedChange([
-          "isPresented": newIsPresented
-        ])
+        props.onIsPresentedChange(IsPresentedChangeEvent(isPresented: newIsPresented))
       })
       .onChange(of: props.isPresented) { newValue in
         isPresented = newValue
@@ -106,5 +128,6 @@ struct BottomSheetView: ExpoSwiftUI.View {
       .onAppear {
         isPresented = props.isPresented
       }
+      .applyExpoUIViewProps(props.base, appContext: appContext)
   }
 }

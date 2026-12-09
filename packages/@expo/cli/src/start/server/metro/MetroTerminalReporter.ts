@@ -1,18 +1,23 @@
+import { events } from '2g';
+import type { SerializedError, SpanEnd } from '2g';
+import type { ExpoCustomTransformOptions } from '@expo/metro-config';
 import type { Terminal } from '@expo/metro/metro-core';
+import { calculateBundleProgressRatio } from '@expo/metro/metro/lib/bundleProgressUtils';
 import chalk from 'chalk';
 import path from 'path';
-import { format as utilFormat, stripVTControlCharacters } from 'util';
+import { format as utilFormat, formatWithOptions, stripVTControlCharacters } from 'util';
+import wrapAnsi from 'wrap-ansi';
 
-import { events, shouldReduceLogs } from '../../../events';
-import { stripAnsi } from '../../../utils/ansi';
 import { env } from '../../../utils/env';
-import { isInteractive } from '../../../utils/interactive';
+import { isInteractive, shouldReduceLogs } from '../../../utils/interactive';
 import { learnMore } from '../../../utils/link';
 import {
-  logLikeMetro,
+  printConsoleCallWithChip,
   maybeSymbolicateAndFormatJSErrorStackLogAsync,
   parseErrorStringToObject,
 } from '../serverLogLikeMetro';
+import type { LiveLogLine } from './LiveLineTerminal';
+import { LiveLineTerminal } from './LiveLineTerminal';
 import { logWarning, TerminalReporter } from './TerminalReporter';
 import type {
   BuildPhase,
@@ -22,9 +27,13 @@ import type {
   TerminalReportableEvent,
 } from './TerminalReporter.types';
 import { NODE_STDLIB_MODULES } from './externals';
-import { attachImportStackToRootMessage, nearestImportStack } from './metroErrorInterface';
+import {
+  attachImportStackToRootMessage,
+  HAS_LOGGED_SYMBOL,
+  nearestImportStack,
+} from './metroErrorInterface';
 
-type ClientLogLevel =
+export type ClientLogLevel =
   | 'trace'
   | 'info'
   | 'error'
@@ -35,55 +44,103 @@ type ClientLogLevel =
   | 'groupEnd'
   | 'debug';
 
-const debug = require('debug')('expo:metro:logger') as typeof console.log;
+const CDP_LOG_MODE = 'cdp';
+const SERVER_LOG_MODE = 'server';
+const SERVER_LABEL = 'Server';
+const SOURCE_COLORS = [chalk.cyan, chalk.magenta, chalk.green, chalk.blueBright];
 
-// prettier-ignore
-export const event = events('metro', (t) => [
-  t.event<'bundling:started', {
-    id: string;
-    platform: null | string;
-    environment: null | string;
-    entry: string;
-  }>(),
-  t.event<'bundling:done', {
-    id: string | null;
-    ms: number | null;
-    total: number;
-  }>(),
-  t.event<'bundling:failed', {
-    id: string | null;
-    filename: string | null;
-    message: string | null;
-    importStack: string | null;
-    targetModuleName: string | null;
-    originModulePath: string | null;
-  }>(),
-  t.event<'bundling:progress', {
-    id: string | null;
-    progress: number;
-    current: number;
-    total: number;
-  }>(),
-  t.event<'server_log', {
-    level: 'info' | 'warn' | 'error' | null;
-    data: string | unknown[] | null;
-  }>(),
-  t.event<'client_log', {
-    level: ClientLogLevel | null;
-    data: unknown[] | null;
-  }>(),
-  t.event<'hmr_client_error', {
-    message: string;
-  }>(),
-  t.event<'cache_write_error', {
-    message: string;
-  }>(),
-  t.event<'cache_read_error', {
-    message: string;
-  }>(),
-]);
+// One width for every chip, so messages start in one column.
+const LEVEL_CHIPS: Record<ClientLogLevel, string> = {
+  log: 'LOG',
+  info: 'INF',
+  debug: 'DBG',
+  warn: 'WRN',
+  error: 'ERR',
+  trace: 'TRC',
+  group: 'GRP',
+  groupCollapsed: 'GRP',
+  groupEnd: 'GRP',
+};
+const MIN_MESSAGE_WIDTH = 20;
+const DIM_BACKGROUND = 237;
+const DIVIDER_MAX_WIDTH = 120;
+
+interface RepeatedLog {
+  key: string;
+  count: number;
+  line: LiveLogLine;
+}
+
+interface FormattedClientLog {
+  text: string;
+  messageColumn: number;
+}
+
+declare module '2g' {
+  interface EventRegistry {
+    'metro:bundling:start': {
+      id: string | null;
+      platform: string | null;
+      environment: string | null;
+      entry: string;
+      bundleType: string;
+      dev: boolean;
+      minify: boolean;
+    };
+    'metro:bundling:done': {
+      id: string | null;
+      platform?: null | string;
+      environment?: null | string;
+      entry?: string;
+      total: number;
+    };
+    'metro:bundling:failed': {
+      id: string | null;
+      filename: string | null;
+      error: SerializedError;
+      lineNumber: number | null;
+      column: number | null;
+      importStack: string | null;
+      targetModuleName: string | null;
+      originModulePath: string | null;
+    };
+    'metro:bundling:progress': {
+      id: string | null;
+      progress: number;
+      current: number;
+      total: number;
+    };
+    'metro:server_log': {
+      level: 'info' | 'warn' | 'error' | null;
+      data: string | unknown[] | null;
+    };
+    'metro:worker_log': {
+      stream: 'stdout' | 'stderr';
+      data: string;
+    };
+    'metro:client_log': {
+      level: ClientLogLevel | null;
+      mode: string | null;
+      data: unknown[] | null;
+    };
+    'metro:hmr_client_error': {
+      error: SerializedError;
+    };
+    'metro:cache_write_error': {
+      error: SerializedError;
+    };
+    'metro:cache_read_error': {
+      error: SerializedError;
+    };
+  }
+}
+
+export const event = events('metro');
 
 const MAX_PROGRESS_BAR_CHAR_WIDTH = 16;
+// Metro reports progress several times per module, so progress events are limited to one per bundle
+// in this interval, as Metro limits its own progress status
+const PROGRESS_EVENT_INTERVAL_MS = 100;
 const DARK_BLOCK_CHAR = '\u2593';
 const LIGHT_BLOCK_CHAR = '\u2591';
 /**
@@ -92,6 +149,17 @@ const LIGHT_BLOCK_CHAR = '\u2591';
  */
 export class MetroTerminalReporter extends TerminalReporter {
   #lastFailedBuildID: string | undefined;
+  #bundleSpans = new Map<
+    string,
+    {
+      end: SpanEnd<'metro'>;
+      total: number;
+      ratio: number;
+      // When the last progress event was emitted, from `performance.now()`
+      progressTime: number;
+      start: { id: string; platform: null | string; environment: null | string; entry: string };
+    }
+  >();
 
   constructor(
     public serverRoot: string,
@@ -199,14 +267,6 @@ export class MetroTerminalReporter extends TerminalReporter {
         }
       }
 
-      if (phase === 'done') {
-        event('bundling:done', {
-          id: progress.bundleDetails.buildID ?? null,
-          total: progress.totalFileCount,
-          ms,
-        });
-      }
-
       // iOS Bundled 150ms
       const plural = progress.totalFileCount === 1 ? '' : 's';
       return (
@@ -216,12 +276,6 @@ export class MetroTerminalReporter extends TerminalReporter {
       );
     }
 
-    event('bundling:progress', {
-      id: progress.bundleDetails.buildID ?? null,
-      progress: progress.ratio,
-      total: progress.totalFileCount,
-      current: progress.transformedFileCount,
-    });
     if (shouldReduceLogs()) {
       return '';
     }
@@ -253,8 +307,96 @@ export class MetroTerminalReporter extends TerminalReporter {
     }
   }
 
-  shouldFilterClientLog(event: { type: 'client_log'; data: unknown[] }): boolean {
-    return isAppRegistryStartupMessage(event.data);
+  shouldFilterClientLog(event: TerminalReportableEvent): boolean {
+    if (event.type !== 'client_log') {
+      return false;
+    }
+    const { mode } = event as { mode?: string };
+    return (
+      isAppRegistryStartupMessage(event.data) ||
+      (env.EXPO_UNSTABLE_CDP_LOGS && isNativeHmrLogMode(mode))
+    );
+  }
+
+  /** Prints a console call read from a connected app over CDP. */
+  logDeviceConsole(log: { level: ClientLogLevel; data: string[]; device?: string }): void {
+    this.update({ type: 'client_log', mode: CDP_LOG_MODE, ...log } as TerminalReportableEvent);
+  }
+
+  /** Prints a console call made by server code, such as an API route, in the device column. */
+  logServerConsole(level: ClientLogLevel, data: unknown[]): void {
+    this.#staticDeviceLabels.add(SERVER_LABEL);
+    const breakLength = this.messageWidth();
+    const text = formatWithOptions(
+      { colors: chalk.level > 0, ...(breakLength != null && { breakLength }) },
+      ...data
+    );
+    this.update({
+      type: 'client_log',
+      mode: SERVER_LOG_MODE,
+      level,
+      data: [text],
+    } as TerminalReportableEvent);
+  }
+
+  #labelSource = createSourceLabeler();
+
+  /** Labels a device or other log source, in a color that tells it apart from the others. */
+  labelSource(key: string, name: string): string {
+    return this.#labelSource(key, name);
+  }
+
+  /** Prints a full-width divider that marks an event in an app, such as a reload. */
+  logDeviceDivider(device: string, message: string): void {
+    this.#repeatedLog = null;
+    this.terminal.log('%s', formatDivider(device, message));
+  }
+
+  #consoleDeviceNames: () => string[] = () => [];
+  #staticDeviceLabels = new Set<string>();
+
+  setConsoleDevices(getNames: () => string[]): void {
+    this.#consoleDeviceNames = getNames;
+  }
+
+  /** @returns the width of the device column, or 0 while a single device is the only source. */
+  deviceColumnWidth(): number {
+    const labels = [...this.#consoleDeviceNames(), ...this.#staticDeviceLabels];
+    return labels.length > 1 || this.#staticDeviceLabels.size > 0
+      ? Math.max(...labels.map((label) => label.length))
+      : 0;
+  }
+
+  /**
+   * @returns the columns a message has after the device column and level chip, or `undefined` when
+   * output is not a terminal, where lines are left unwrapped.
+   */
+  messageWidth(): number | undefined {
+    if (!process.stdout.isTTY) {
+      return undefined;
+    }
+    const deviceColumn = this.deviceColumnWidth();
+    const gutter = (deviceColumn && deviceColumn + 1) + ` ${LEVEL_CHIPS.log}  `.length;
+    return Math.max(MIN_MESSAGE_WIDTH, process.stdout.columns - gutter);
+  }
+
+  #deviceColumnLabel(mode: string | undefined, device: string | undefined): string | null {
+    let label = device;
+    if (mode !== CDP_LOG_MODE) {
+      const name = getPlatformTagForClientLog(mode);
+      if (name == null) {
+        return null;
+      }
+      this.#staticDeviceLabels.add(name);
+      label = this.#labelSource(`static:${name}`, name);
+    }
+    if (label == null) {
+      return null;
+    }
+    const width = this.deviceColumnWidth();
+    return width
+      ? label + ' '.repeat(Math.max(0, width - stripVTControlCharacters(label).length))
+      : null;
   }
 
   shouldFilterBundleEvent(event: TerminalReportableEvent): boolean {
@@ -292,18 +434,24 @@ export class MetroTerminalReporter extends TerminalReporter {
    */
   _logBundleBuildFailed(buildID: string): void {
     this.#lastFailedBuildID = buildID;
+    this.#bundleSpans.delete(buildID);
     super._logBundleBuildFailed(buildID);
   }
 
-  _logBundlingError(error: SnippetError): void {
+  _logBundlingError(error: SnippetError & { [HAS_LOGGED_SYMBOL]?: boolean }): void {
+    const buildID = this.#lastFailedBuildID ?? null;
+    this.#lastFailedBuildID = undefined;
+    error[HAS_LOGGED_SYMBOL] = true;
     const importStack = nearestImportStack(error);
     const moduleResolutionError = formatUsingNodeStandardLibraryError(this.serverRoot, error);
 
     if (moduleResolutionError) {
       const message = maybeAppendCodeFrame(moduleResolutionError, error.message);
       event('bundling:failed', {
-        id: this.#lastFailedBuildID ?? null,
-        message: stripAnsi(message) ?? null,
+        id: buildID,
+        error: event.error(error),
+        lineNumber: error.lineNumber ?? null,
+        column: error.column ?? null,
         importStack: importStack ?? null,
         filename: error.filename ?? null,
         targetModuleName: this.#normalizePath(error.targetModuleName),
@@ -313,8 +461,10 @@ export class MetroTerminalReporter extends TerminalReporter {
       return this.terminal.log(importStack ? `${message}\n\n${importStack}` : message);
     } else {
       event('bundling:failed', {
-        id: this.#lastFailedBuildID ?? null,
-        message: stripAnsi(error.message) ?? null,
+        id: buildID,
+        error: event.error(error),
+        lineNumber: error.lineNumber ?? null,
+        column: error.column ?? null,
         importStack: importStack ?? null,
         filename: error.filename ?? null,
         targetModuleName: error.targetModuleName ?? null,
@@ -340,12 +490,15 @@ export class MetroTerminalReporter extends TerminalReporter {
     level?: ClientLogLevel;
     data: unknown[];
     mode?: string;
+    device?: string;
   }) {
     const { level = 'log' } = evt;
     // Apply printf-style format substitution (e.g. %s, %d) that browsers handle
     // natively in console methods but Node/Metro terminal logging does not.
-    const data = applyConsoleFormatting(evt.data);
-    const platformTag = getPlatformTagForClientLog(evt.mode);
+    const data = evt.mode === CDP_LOG_MODE ? evt.data : applyConsoleFormatting(evt.data);
+    const platformTag = usesDeviceColumn(evt.mode)
+      ? this.#deviceColumnLabel(evt.mode, evt.device)
+      : getPlatformTagForClientLog(evt.mode);
     if (level === 'warn' || (level as string) === 'error') {
       let hasStack = false;
       const parsed = data.map((msg) => {
@@ -359,7 +512,7 @@ export class MetroTerminalReporter extends TerminalReporter {
           if (stack) {
             hasStack = true;
           }
-          return stack;
+          return stack ?? msg;
         }
         return msg;
       });
@@ -389,7 +542,6 @@ export class MetroTerminalReporter extends TerminalReporter {
           const fallbackIndices: number[] = [];
           const symbolicated = (await Promise.allSettled(symbolicating)).map((s, index) => {
             if (s.status === 'rejected') {
-              debug('Error formatting stack', parsed[index], s.reason);
               return parsed[index];
             } else if (!s.value) {
               return parsed[index];
@@ -398,10 +550,12 @@ export class MetroTerminalReporter extends TerminalReporter {
             } else {
               if (!s.value.isFallback) {
                 usefulStackCount++;
-              } else {
+              } else if (!(parsed[index] as { message: string }).message) {
                 fallbackIndices.push(index);
               }
-              return s.value.stack;
+              return usesDeviceColumn(evt.mode)
+                ? s.value.stack.replace(/^\n\n/, '\n')
+                : s.value.stack;
             }
           });
 
@@ -411,33 +565,138 @@ export class MetroTerminalReporter extends TerminalReporter {
               ? symbolicated.filter((_, index) => !fallbackIndices.includes(index))
               : symbolicated;
 
-          event('client_log', { level, data: symbolicated });
-          logLikeMetro(this.terminal.log.bind(this.terminal), level, platformTag, ...filtered);
+          event('client_log', { level, mode: evt.mode ?? null, data: symbolicated });
+          this.#printClientLog(evt.mode, level, platformTag, filtered);
         })();
         return;
       }
     }
 
-    event('client_log', { level, data });
+    event('client_log', { level, mode: evt.mode ?? null, data });
     // Overwrite the Metro terminal logging so we can improve the warnings, symbolicate stacks, and inject extra info.
-    logLikeMetro(this.terminal.log.bind(this.terminal), level, platformTag, ...data);
+    this.#printClientLog(evt.mode, level, platformTag, data);
+  }
+
+  #repeatedLog: RepeatedLog | null = null;
+
+  #printClientLog(
+    mode: string | undefined,
+    level: ClientLogLevel,
+    platformTag: string | null,
+    data: unknown[]
+  ) {
+    const terminal = this.terminal;
+    if (!usesDeviceColumn(mode) || isGroupLevel(level)) {
+      this.#repeatedLog = null;
+      const chip = usesDeviceColumn(mode) ? LEVEL_CHIPS[level] : null;
+      printConsoleCallWithChip(terminal.log.bind(terminal), level, chip, platformTag, ...data);
+      return;
+    }
+    if (!(terminal instanceof LiveLineTerminal)) {
+      const formatted = formatClientLog(level, platformTag, data, 1);
+      if (formatted) {
+        terminal.log('%s', formatted.text);
+      }
+      return;
+    }
+
+    const key = JSON.stringify([platformTag, level, data]);
+    const previous = this.#repeatedLog;
+    if (previous?.key === key) {
+      const formatted = formatClientLog(level, platformTag, data, previous.count + 1);
+      if (formatted && previous.line.update(formatted.text)) {
+        previous.count++;
+        return;
+      }
+    }
+
+    const formatted = formatClientLog(level, platformTag, data, 1);
+    if (!formatted) {
+      this.#repeatedLog = null;
+      return;
+    }
+    const repeated: RepeatedLog = {
+      key,
+      count: 1,
+      line: terminal.logLive(formatted.text, {
+        summary: () => formatRepeatSummary(repeated.count - 1, formatted.messageColumn),
+      }),
+    };
+    this.#repeatedLog = repeated;
   }
 
   #captureLog(evt: TerminalReportableEvent) {
     switch (evt.type) {
       case 'bundle_build_started': {
+        const customTransformOptions = evt.bundleDetails?.customTransformOptions as
+          | ExpoCustomTransformOptions
+          | undefined;
         const entry =
-          typeof evt.bundleDetails?.customTransformOptions?.dom === 'string' &&
-          evt.bundleDetails.customTransformOptions.dom.includes(path.sep)
-            ? evt.bundleDetails.customTransformOptions.dom.replace(/^(\.?\.[\\/])+/, '')
+          typeof customTransformOptions?.dom === 'string' &&
+          customTransformOptions.dom.includes(path.sep)
+            ? customTransformOptions.dom.replace(/^(\.?\.[\\/])+/, '')
             : this.#normalizePath(evt.bundleDetails.entryFile);
-        return event('bundling:started', {
-          id: evt.buildID,
-          platform: evt.bundleDetails.platform ?? null,
-          environment: evt.bundleDetails.customTransformOptions?.environment ?? null,
-          entry,
+        this.#bundleSpans.set(evt.buildID, {
+          end: event.span(),
+          total: 1,
+          ratio: 0,
+          progressTime: -Infinity,
+          start: {
+            id: evt.buildID,
+            platform: evt.bundleDetails.platform ?? null,
+            environment: customTransformOptions?.environment ?? null,
+            entry,
+          },
         });
+        event('bundling:start', {
+          id: evt.buildID ?? null,
+          platform: evt.bundleDetails.platform ?? null,
+          environment: customTransformOptions?.environment ?? null,
+          entry,
+          bundleType: evt.bundleDetails.bundleType,
+          dev: evt.bundleDetails.dev,
+          minify: evt.bundleDetails.minify,
+        });
+        return;
       }
+      case 'bundle_transform_progressed': {
+        const span = this.#bundleSpans.get(evt.buildID);
+        if (span) {
+          span.total = evt.totalFileCount;
+          span.ratio = calculateBundleProgressRatio(
+            evt.transformedFileCount,
+            evt.totalFileCount,
+            span.ratio
+          );
+          const now = performance.now();
+          if (now - span.progressTime >= PROGRESS_EVENT_INTERVAL_MS) {
+            span.progressTime = now;
+            event('bundling:progress', {
+              id: evt.buildID,
+              progress: span.ratio,
+              total: evt.totalFileCount,
+              current: evt.transformedFileCount,
+            });
+          }
+        }
+        return;
+      }
+      case 'bundle_build_done': {
+        const span = this.#bundleSpans.get(evt.buildID);
+        if (span) {
+          this.#bundleSpans.delete(evt.buildID);
+          span.end('bundling:done', { ...span.start, total: span.total });
+        }
+        return;
+      }
+      case 'resolver_warning':
+        return event('server_log', { level: 'warn', data: evt.message });
+      case 'worker_stdout_chunk':
+      case 'worker_stderr_chunk':
+        return event('worker_log', {
+          stream: evt.type === 'worker_stdout_chunk' ? 'stdout' : 'stderr',
+          data: evt.chunk,
+        });
       case 'unstable_server_log':
         return event('server_log', {
           level: evt.level ?? null,
@@ -450,7 +709,7 @@ export class MetroTerminalReporter extends TerminalReporter {
       case 'cache_write_error':
       case 'cache_read_error':
         return event(evt.type, {
-          message: evt.error.message,
+          error: event.error(evt.error),
         });
     }
   }
@@ -522,7 +781,7 @@ function maybeAppendCodeFrame(message: string, rawMessage: string): string {
   return message;
 }
 
-/** Extract fist code frame presented in the error message */
+/** Extract first code frame presented in the error message */
 export function extractCodeFrame(errorMessage: string): string {
   const codeFrameLine = /^(?:\s*(?:>?\s*\d+\s*\||\s*\|).*\n?)+/;
   let wasPreviousLineCodeFrame: boolean | null = null;
@@ -565,6 +824,108 @@ function isAppRegistryStartupMessage(body: any[]): boolean {
   );
 }
 
+function isGroupLevel(level: ClientLogLevel): boolean {
+  return level === 'group' || level === 'groupCollapsed' || level === 'groupEnd';
+}
+
+/**
+ * Formats a CDP, web or DOM log as `printConsoleCall` does, with a three-letter level chip, its lines
+ * wrapped and indented to the message column, and a repeat count badge.
+ *
+ * @returns `undefined` inside a collapsed group, which prints nothing.
+ */
+function formatClientLog(
+  level: ClientLogLevel,
+  platformTag: string | null,
+  data: unknown[],
+  count: number
+): FormattedClientLog | undefined {
+  let formatted: FormattedClientLog | undefined;
+  const badge = count > 1 ? [formatRepeatBadge(level, count)] : [];
+  printConsoleCallWithChip(
+    (prefix: string, ...args: unknown[]) => {
+      const messageColumn = stripVTControlCharacters(prefix).length + 1;
+      const message = utilFormat(prefix, ...args).slice(prefix.length + 1);
+      const wrapped = process.stdout.isTTY
+        ? wrapLines(message, Math.max(MIN_MESSAGE_WIDTH, process.stdout.columns - messageColumn))
+        : message.replace(/ +$/gm, '');
+      const text = `${prefix} ${wrapped.replaceAll('\n', '\n' + ' '.repeat(messageColumn))}`;
+      formatted = { text, messageColumn };
+    },
+    level,
+    LEVEL_CHIPS[level],
+    platformTag,
+    ...badge,
+    ...data
+  );
+  return formatted;
+}
+
+/**
+ * Labels each log source with its name: plain for the first source to log, and in a rotating color
+ * for each source after it.
+ */
+export function createSourceLabeler(): (key: string, name: string) => string {
+  const orderByKey = new Map<string, number>();
+  return (key, name) => {
+    let order = orderByKey.get(key);
+    if (order == null) {
+      order = orderByKey.size;
+      orderByKey.set(key, order);
+    }
+    if (order === 0) {
+      return name;
+    }
+    return SOURCE_COLORS[(order - 1) % SOURCE_COLORS.length]!(name);
+  };
+}
+
+function wrapLines(message: string, width: number): string {
+  return message
+    .split('\n')
+    .map((line) =>
+      wrapAnsi(line, width, { trim: false }).replace(/ +$/gm, '').replaceAll('\n ', '\n')
+    )
+    .join('\n');
+}
+
+function formatDivider(device: string, message: string): string {
+  const width = Math.min(process.stdout.columns ?? 80, DIVIDER_MAX_WIDTH);
+  const dashes = Math.max(0, width - ` ${stripVTControlCharacters(device)}: ${message} `.length);
+  const left = Math.floor(dashes / 2);
+  return chalk.bgAnsi256(DIM_BACKGROUND)(
+    chalk.dim('-'.repeat(left) + ' ') +
+      chalk.bold(device) +
+      chalk.dim(`: ${message} ` + '-'.repeat(dashes - left))
+  );
+}
+
+function formatRepeatBadge(level: ClientLogLevel, count: number): string {
+  const text = `[x${count}]`;
+  const colored =
+    level === 'error' ? chalk.red(text) : level === 'warn' ? chalk.yellow(text) : text;
+  return chalk.bgAnsi256(DIM_BACKGROUND)(colored);
+}
+
+function formatRepeatSummary(repeats: number, messageColumn: number): string | undefined {
+  if (repeats > 0) {
+    const summary = `↳ repeated ${repeats} more ${repeats === 1 ? 'time' : 'times'}`;
+    return ' '.repeat(messageColumn) + chalk.gray(summary);
+  }
+  return undefined;
+}
+
+function isNativeHmrLogMode(mode: string | undefined): boolean {
+  return mode !== 'web' && mode !== 'dom' && mode !== SERVER_LOG_MODE && mode !== CDP_LOG_MODE;
+}
+
+function usesDeviceColumn(mode: string | undefined): boolean {
+  return (
+    mode === CDP_LOG_MODE ||
+    (env.EXPO_UNSTABLE_CDP_LOGS && (mode === 'web' || mode === 'dom' || mode === SERVER_LOG_MODE))
+  );
+}
+
 /** Apply printf-style format substitutions (%s, %d, %i, %f, %o, %O) that browsers handle natively */
 function applyConsoleFormatting(data: unknown[]): unknown[] {
   if (data.length <= 1 || typeof data[0] !== 'string' || !/%[sdifoO%]/.test(data[0])) {
@@ -584,6 +945,8 @@ function getPlatformTagForClientLog(mode?: string): string | null {
       return 'Web';
     case 'dom':
       return 'DOM';
+    case SERVER_LOG_MODE:
+      return SERVER_LABEL;
     default:
       return null;
   }
@@ -618,17 +981,17 @@ function getPlatformTagForBuildDetails(bundleDetails?: BundleDetails | null): st
 /** @returns platform specific tag for a `BundleDetails` object */
 function getEnvironmentForBuildDetails(bundleDetails?: BundleDetails | null): string {
   // Expo CLI will pass `customTransformOptions.environment = 'node'` when bundling for the server.
-  const env = bundleDetails?.customTransformOptions?.environment ?? null;
+  const customTransformOptions = bundleDetails?.customTransformOptions as
+    | ExpoCustomTransformOptions
+    | undefined;
+  const env = customTransformOptions?.environment ?? null;
   if (env === 'node') {
     return chalk.bold('λ') + ' ';
   } else if (env === 'react-server') {
     return chalk.bold(`RSC(${getPlatformTagForBuildDetails(bundleDetails).trim()})`) + ' ';
   }
 
-  if (
-    bundleDetails?.customTransformOptions?.dom &&
-    typeof bundleDetails?.customTransformOptions?.dom === 'string'
-  ) {
+  if (customTransformOptions?.dom && typeof customTransformOptions.dom === 'string') {
     return chalk.bold(`DOM`) + ' ';
   }
 

@@ -3,7 +3,7 @@ import * as React from 'react';
 import type { ColorValue, StyleProp, TextStyle, ViewStyle } from 'react-native';
 import { StyleSheet, View } from 'react-native';
 
-import { Color } from '../../../utils/color';
+import { alpha } from '../../../utils/color';
 import { PlatformPressable, Text } from '../../elements';
 import { type Route, useTheme } from '../../native';
 
@@ -41,11 +41,11 @@ type Props = {
    */
   inactiveTintColor?: ColorValue;
   /**
-   * Background color for item when its active.
+   * Background color for item when it's active.
    */
   activeBackgroundColor?: ColorValue;
   /**
-   * Background color for item when its inactive.
+   * Background color for item when it's inactive.
    */
   inactiveBackgroundColor?: ColorValue;
   /**
@@ -111,12 +111,12 @@ export function DrawerItem(props: Props) {
     ...rest
   } = props;
 
-  const { borderRadius = 56 } = StyleSheet.flatten(style || {});
+  const borderRadius = StyleSheet.flatten(style)?.borderRadius ?? 56;
   const color: ColorValue = focused
     ? activeTintColor
-    : (inactiveTintColor ?? Color(colors.text)?.alpha(0.68).string() ?? colors.text);
+    : (inactiveTintColor ?? alpha(colors.text, 0.68) ?? colors.text);
   const backgroundColor: ColorValue = focused
-    ? (activeBackgroundColor ?? Color(activeTintColor)?.alpha(0.12).string() ?? 'transparent')
+    ? (activeBackgroundColor ?? alpha(activeTintColor, 0.12) ?? 'transparent')
     : inactiveBackgroundColor;
 
   const iconNode = icon ? icon({ size: 24, focused, color }) : null;
@@ -131,7 +131,8 @@ export function DrawerItem(props: Props) {
         onPress={onPress}
         role="button"
         aria-label={accessibilityLabel}
-        aria-selected={focused}
+        aria-current={process.env.EXPO_OS === 'web' ? (focused ? 'page' : undefined) : undefined}
+        aria-selected={process.env.EXPO_OS === 'web' ? undefined : focused}
         pressColor={pressColor}
         pressOpacity={pressOpacity}
         hoverEffect={{ color }}

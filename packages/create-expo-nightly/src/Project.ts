@@ -28,6 +28,9 @@ export interface ProjectProperties {
 
   /** Whether to use local expo/expo repository rather than clone a new one */
   useExpoRepoPath: string | undefined;
+
+  /** Whether iOS uses Swift Package Manager instead of CocoaPods */
+  useSwiftPM: boolean;
 }
 
 /**
@@ -60,13 +63,14 @@ export async function createExpoApp(
   await setupMetroConfigAsync(projectRoot, expoRepoPath);
   await setupAppJsonAsync(projectRoot, {
     appId: props.appId,
+    useSwiftPM: props.useSwiftPM,
   });
 
   return expoRepoPath;
 }
 
 /**
- * Setup package.json in the project for resolutions, workspaces and so on.
+ * Setup package.json and pnpm workspace overrides in the project.
  */
 async function setupProjectPackageJsonAsync(
   projectRoot: string,
@@ -76,10 +80,10 @@ async function setupProjectPackageJsonAsync(
   const packageJsonPath = path.join(projectRoot, 'package.json');
   const packageJson = await readJsonFileAsync(packageJsonPath);
 
-  const resolutions: Record<string, string> =
+  const overrides: Record<string, string> =
     (packageJson.resolutions as Record<string, string>) ?? {};
   for (const name of REACT_NATIVE_TRANSITIVE_DEPENDENCIES) {
-    resolutions[name] = `${nightlyVersion}`;
+    overrides[name] = `${nightlyVersion}`;
   }
 
   // Point repo dependencies at the local workspace copy so the build tests the
@@ -103,7 +107,7 @@ async function setupProjectPackageJsonAsync(
   // Also force transitive repo packages (e.g. `expo-modules-autolinking`) to
   // the workspace copy, so pnpm can't pull a published version that lags it.
   for (const name of repoPackageNames) {
-    resolutions[name] = 'workspace:*';
+    overrides[name] = 'workspace:*';
   }
 
   await writeJsonFileAsync(packageJsonPath, {
@@ -116,8 +120,7 @@ async function setupProjectPackageJsonAsync(
       },
     },
 
-    // Pin the versions of transitive dependencies
-    resolutions,
+    resolutions: undefined,
   });
 
   // pnpm ignores the package.json `workspaces` field, so the repo packages must
@@ -125,10 +128,30 @@ async function setupProjectPackageJsonAsync(
   // resolve to local source.
   const relativePrefix = path.relative(projectRoot, expoRepoPath);
   const workspaceGlobs = [`${relativePrefix}/packages/*`, `${relativePrefix}/packages/@expo/*`];
+  const { stdout: allowBuildsJson } = await runAsync(
+    'pnpm',
+    ['config', 'get', 'allowBuilds', '--json'],
+    { cwd: expoRepoPath }
+  );
+  const allowBuilds = JSON.parse(allowBuildsJson) as Record<string, boolean>;
 
   await fs.promises.writeFile(
     path.join(projectRoot, 'pnpm-workspace.yaml'),
-    ['packages:', ...workspaceGlobs.map((glob) => `  - '${glob}'`), ''].join('\n')
+    [
+      'packages:',
+      ...workspaceGlobs.map((glob) => `  - '${glob}'`),
+      '',
+      'overrides:',
+      ...Object.entries(overrides).map(
+        ([name, version]) => `  ${JSON.stringify(name)}: ${JSON.stringify(version)}`
+      ),
+      '',
+      'allowBuilds:',
+      ...Object.entries(allowBuilds).map(
+        ([name, allowed]) => `  ${JSON.stringify(name)}: ${allowed}`
+      ),
+      '',
+    ].join('\n')
   );
 }
 
@@ -269,9 +292,42 @@ export async function installCocoaPodsAsync(projectRoot: string) {
 }
 
 /**
+ * Set up the iOS project with Swift Package Manager, as `expo prebuild` does without `--no-install`.
+ */
+export async function setupSwiftPMAsync(projectRoot: string) {
+  // Keep in sync with packages/@expo/cli/src/prebuild/setupSwiftPM.ts.
+  const autolinkingConfigCommand = [
+    'node',
+    '--no-warnings',
+    '--eval',
+    "require('expo/bin/autolinking')",
+    'expo-modules-autolinking',
+    'react-native-config',
+    '--json',
+    '--platform',
+    'ios',
+  ];
+  await runAsync(
+    'node',
+    [
+      'node_modules/react-native/scripts/setup-apple-spm.js',
+      'add',
+      '--deintegrate',
+      '--yes',
+      '--config-command',
+      JSON.stringify(autolinkingConfigCommand),
+    ],
+    { cwd: projectRoot }
+  );
+}
+
+/**
  * Setup app.json
  */
-async function setupAppJsonAsync(projectRoot: string, { appId }: { appId: string }) {
+async function setupAppJsonAsync(
+  projectRoot: string,
+  { appId, useSwiftPM }: { appId: string; useSwiftPM: boolean }
+) {
   const appJsonPath = path.join(projectRoot, 'app.json');
   const appJson = await readJsonFileAsync(appJsonPath);
 
@@ -285,6 +341,15 @@ async function setupAppJsonAsync(projectRoot: string, { appId }: { appId: string
   // Add app id
   sectionAndroid.package = appId;
   sectionIos.bundleIdentifier = appId;
+
+  if (useSwiftPM) {
+    const experiments = exp.experiments ?? {};
+    assert(isJSONObject(experiments));
+    experiments.swiftPackageManager = true;
+    exp.experiments = experiments;
+  } else {
+    sectionIos.useCocoaPods = true;
+  }
 
   const plugins = exp.plugins ?? [];
   assert(isJSONArray(plugins));

@@ -12,12 +12,13 @@ const projectRoot = getRouterE2ERoot();
 const inputDir = 'router-misc';
 
 test.describe(inputDir, () => {
+  test.describe.configure({ mode: 'serial' });
+
   const expoStart = createExpoStart({
     cwd: projectRoot,
     env: {
       NODE_ENV: 'production',
       EXPO_USE_STATIC: 'single',
-      E2E_ROUTER_JS_ENGINE: 'hermes',
       E2E_ROUTER_SRC: inputDir,
       E2E_ROUTER_ASYNC: 'development',
 
@@ -26,7 +27,7 @@ test.describe(inputDir, () => {
     },
   });
 
-  test.beforeEach(async () => {
+  test.beforeAll(async () => {
     console.time('expo start');
     await expoStart.startAsync();
     console.timeEnd('expo start');
@@ -35,7 +36,7 @@ test.describe(inputDir, () => {
     await expoStart.fetchBundleAsync('/');
     console.timeEnd('Eagerly bundled JS');
   });
-  test.afterEach(async () => {
+  test.afterAll(async () => {
     await expoStart.stopAsync();
   });
 
@@ -62,6 +63,27 @@ test.describe(inputDir, () => {
     page.locator('[data-testid="clear-hash"]').click();
     await expect(page.locator('[data-testid="hash"]')).toHaveText('');
     expect(page.url()).toEqual(new URL('/hash-support', expoStart.url).href);
+
+    expect(pageErrors.all).toEqual([]);
+  });
+
+  test('in-page anchor links create a history entry the router can traverse', async ({ page }) => {
+    const pageErrors = pageCollectErrors(page);
+
+    await page.goto(new URL('/hash-support', expoStart.url).href);
+    await expect(page.locator('[data-testid="hash"]')).toHaveText('');
+
+    await page.locator('[data-testid="anchor-link"]').click();
+    await expect(page.locator('[data-testid="hash"]')).toHaveText('anchor');
+    await expect(page).toHaveURL(new URL('/hash-support#anchor', expoStart.url).href);
+
+    await page.goBack();
+    await expect(page.locator('[data-testid="hash"]')).toHaveText('');
+    await expect(page).toHaveURL(new URL('/hash-support', expoStart.url).href);
+
+    await page.goForward();
+    await expect(page.locator('[data-testid="hash"]')).toHaveText('anchor');
+    await expect(page).toHaveURL(new URL('/hash-support#anchor', expoStart.url).href);
 
     expect(pageErrors.all).toEqual([]);
   });
@@ -159,6 +181,25 @@ test.describe(inputDir, () => {
       // Go back again, should still be on the 404 page
       await page.goForward();
       await expect(page.locator('body')).toContainText('Unmatched Route');
+    });
+    test('"Go back" on the 404 page works with the keyboard', async ({ page }) => {
+      await page.goto(new URL('/browser-buttons/two', expoStart.url).href);
+      await expect(page.locator('body')).toContainText('Unmatched Route');
+
+      const goBack = page.getByRole('button', { name: 'Go back' });
+      await goBack.focus();
+
+      // The button has a single tab stop, and Shift+Tab proves it is in the tab order.
+      await page.keyboard.press('Tab');
+      expect(await goBack.evaluate((element) => element.contains(document.activeElement))).toBe(
+        false
+      );
+      await page.keyboard.press('Shift+Tab');
+      await expect(goBack).toBeFocused();
+
+      // This app has no stack, so "Go back" replaces the route with `/`.
+      await page.keyboard.press('Enter');
+      await expect(page).toHaveURL(new URL('/', expoStart.url).href);
     });
   });
 });

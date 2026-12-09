@@ -4,7 +4,7 @@ enum SortOrder: String, Enumerable {
   case givenName = "givenName"
   case familyName = "familyName"
   case none = "none"
-  case userDefault = "useDefault"
+  case userDefault = "userDefault"
 }
 
 struct ContactQueryOptions: Record {
@@ -13,5 +13,5 @@ struct ContactQueryOptions: Record {
   @Field var sortOrder: SortOrder?
   @Field var name: String?
   // iOS only
-  @Field var unifyContacts: Bool?
+  @Field var rawContacts: Bool?
 }

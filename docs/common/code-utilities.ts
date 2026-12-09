@@ -1,8 +1,7 @@
-import partition from 'lodash/partition';
-import { Language, Prism } from 'prism-react-renderer';
+import { Prism } from 'prism-react-renderer';
 import { Children, ReactElement, ReactNode, PropsWithChildren, isValidElement } from 'react';
 
-import sdkVersions from '~/ui/components/SDKTables/sdk-versions.json';
+import { sdkVersionValues } from '~/ui/components/SDKTables/utils';
 
 import { toString } from './utilities';
 
@@ -10,7 +9,7 @@ import { toString } from './utilities';
  * Build the code block variables map for a given SDK version entry.
  * Variables can be used in fenced code blocks with the `{{variableName}}` syntax.
  */
-function buildVariablesForSdk(sdk: (typeof sdkVersions.sdkVersions)[0]): Record<string, string> {
+function buildVariablesForSdk(sdk: (typeof sdkVersionValues)[0]): Record<string, string> {
   return {
     '{{iosDeploymentTarget}}': sdk.ios.replace('+', ''),
     '{{androidVersion}}': sdk.android.replace('+', ''),
@@ -35,10 +34,10 @@ function getVariablesForVersion(version?: string): Record<string, string> {
     return cached;
   }
 
-  let sdk = sdkVersions.sdkVersions[0];
+  let sdk = sdkVersionValues[0];
   if (version && version !== 'latest' && version !== 'unversioned') {
     const normalized = version.replace(/^v/, '');
-    const match = sdkVersions.sdkVersions.find(s => s.sdk === normalized);
+    const match = sdkVersionValues.find(s => s.sdk === normalized);
     if (match) {
       sdk = match;
     }
@@ -68,16 +67,16 @@ function replaceCodeBlockVariables(value: string, version?: string): string {
 // Read more: https://github.com/FormidableLabs/prism-react-renderer#custom-language-support
 async function initPrismAsync() {
   (typeof global !== 'undefined' ? global : window).Prism = Prism;
-  await import('~/ui/components/Snippet/prism-bash' as Language);
-  await import('prismjs/components/prism-diff' as Language);
-  await import('prismjs/components/prism-groovy' as Language);
-  await import('prismjs/components/prism-ini' as Language);
-  await import('prismjs/components/prism-java' as Language);
-  await import('prismjs/components/prism-json' as Language);
-  await import('prismjs/components/prism-objectivec' as Language);
-  await import('prismjs/components/prism-properties' as Language);
-  await import('prismjs/components/prism-ruby' as Language);
-  await import('prismjs/components/prism-ignore' as Language);
+  await import('~/ui/components/Snippet/prism-bash');
+  await import('prismjs/components/prism-diff');
+  await import('prismjs/components/prism-groovy');
+  await import('prismjs/components/prism-ini');
+  await import('prismjs/components/prism-java');
+  await import('prismjs/components/prism-json');
+  await import('prismjs/components/prism-objectivec');
+  await import('prismjs/components/prism-properties');
+  await import('prismjs/components/prism-ruby');
+  await import('prismjs/components/prism-ignore');
 }
 
 await initPrismAsync();
@@ -116,7 +115,7 @@ export function replaceXmlCommentsWithAnnotations(value: string) {
       /<span class="token (comment|plain-text)">&lt;!-- @info (.*?)--><\/span>\s*/g,
       (match, type, content) => {
         return content
-          ? `<span class="code-annotation with-tooltip" data-tippy-content="${escapeHtml(
+          ? `<span class="code-annotation with-tooltip" tabindex="0" data-tooltip="${escapeHtml(
               content
             )}">`
           : '<span class="code-annotation">';
@@ -139,7 +138,7 @@ export function replaceHashCommentsWithAnnotations(value: string) {
       /<span class="token (comment|plain-text)"># @info (.*?)#<\/span>\s*/g,
       (match, type, content) => {
         return content
-          ? `<span class="code-annotation with-tooltip" data-tippy-content="${escapeHtml(
+          ? `<span class="code-annotation with-tooltip" tabindex="0" data-tooltip="${escapeHtml(
               content
             )}">`
           : '<span class="code-annotation">';
@@ -162,7 +161,7 @@ export function replaceSlashCommentsWithAnnotations(value: string) {
       /<span clas{2}="token (com{2}ent|plain-text)">(\s*)\/\* @info (.*?)\*\/\s*<\/span>\s*/g,
       (match, type, beforeWhitespace, content) => {
         return content
-          ? `${beforeWhitespace}<span class="code-annotation with-tooltip" data-tippy-content="${escapeHtml(
+          ? `${beforeWhitespace}<span class="code-annotation with-tooltip" tabindex="0" data-tooltip="${escapeHtml(
               content
             )}">`
           : `${beforeWhitespace}<span class="code-annotation">`;
@@ -188,7 +187,7 @@ export function replaceSlashCommentsWithAnnotationsForTutorial(value: string) {
       /<span clas{2}="token (com{2}ent|plain-text)">(\s*)\/\* @tutinfo (.*?)\*\/\s*<\/span>\s*/g,
       (match, type, beforeWhitespace, content) => {
         return content
-          ? `${beforeWhitespace}<span class="tutorial-code-annotation with-tooltip" data-tippy-content="${escapeHtml(
+          ? `${beforeWhitespace}<span class="tutorial-code-annotation with-tooltip" tabindex="0" data-tooltip="${escapeHtml(
               content
             )}">`
           : `${beforeWhitespace}<span class="tutorial-code-annotation">`;
@@ -206,6 +205,15 @@ export function replaceSlashCommentsWithAnnotationsForTutorial(value: string) {
       /\s*<span clas{2}="token (com{2}ent|plain-text)">\s*\/\* @end \*\/(\s*)<\/span>/g,
       (match, type, afterWhitespace) => `</span>${afterWhitespace}`
     );
+}
+
+function partition<T>(items: T[], predicate: (item: T) => boolean): [T[], T[]] {
+  const matched: T[] = [];
+  const rest: T[] = [];
+  for (const item of items) {
+    (predicate(item) ? matched : rest).push(item);
+  }
+  return [matched, rest];
 }
 
 export function parseValue(value: string) {
@@ -290,16 +298,25 @@ export function getCollapseHeight(params?: Record<string, string>) {
   return customCollapseHeight ? Number(customCollapseHeight) : EXPAND_SNIPPET_BOUND;
 }
 
+function getPrismLanguageName(className?: string) {
+  const lang = className?.split('-').at(-1)?.toLowerCase();
+  if (!lang) {
+    return undefined;
+  }
+  return lang in LANGUAGES_REMAP ? LANGUAGES_REMAP[lang] : lang;
+}
+
+export function isPrismLanguageSupported(className?: string) {
+  const lang = getPrismLanguageName(className);
+  return !lang || lang in Prism.languages;
+}
+
 export function getCodeData(value: string, className?: string, version?: string) {
   // mdx will add the class `language-foo` to codeblocks with the tag `foo`
   // if this class is present, we want to slice out `language-`
-  let lang = className?.split('-').at(-1)?.toLowerCase();
+  const lang = getPrismLanguageName(className);
   if (!lang) {
     return value;
-  }
-
-  if (lang in LANGUAGES_REMAP) {
-    lang = LANGUAGES_REMAP[lang];
   }
 
   const grammar = Prism.languages[lang as keyof typeof Prism.languages];
@@ -309,7 +326,7 @@ export function getCodeData(value: string, className?: string, version?: string)
 
   const processedValue = replaceCodeBlockVariables(value, version);
   const rawHtml = Prism.highlight(processedValue, grammar, lang);
-  if (['properties', 'ruby', 'bash', 'yaml'].includes(lang)) {
+  if (['properties', 'ruby', 'bash', 'yaml', 'yml'].includes(lang)) {
     return replaceHashCommentsWithAnnotations(rawHtml);
   } else if (['xml', 'html'].includes(lang)) {
     return replaceXmlCommentsWithAnnotations(rawHtml);

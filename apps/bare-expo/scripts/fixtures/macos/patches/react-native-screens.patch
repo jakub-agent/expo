@@ -1,13 +1,101 @@
-diff --git a/src/fabric/gamma/stack/StackHeaderConfigAndroidNativeComponent.ts b/src/fabric/gamma/stack/StackHeaderConfigAndroidNativeComponent.ts
-index 945a75bebe089b8b6798e659031fbd91060d52eb..549fca693645bd3e61b11dfbff22b21f9e2e5f9f 100644
---- a/src/fabric/gamma/stack/StackHeaderConfigAndroidNativeComponent.ts
-+++ b/src/fabric/gamma/stack/StackHeaderConfigAndroidNativeComponent.ts
-@@ -81,7 +81,7 @@ export type StackHeaderToolbarMenuItemOptionsAndroid = Partial<
- 
- export interface NativeCommands {
-   setToolbarMenuItemOptions: (
+diff --git a/src/fabric/ModalScreenNativeComponent.ts b/src/fabric/ModalScreenNativeComponent.ts
+index dd0f0dbcc7d075d8521ce6135bba2a2248fdaaaf..c8c6d3f81c19c8d1ae2c8fd8c6d7b324078fbc33 100644
+--- a/src/fabric/ModalScreenNativeComponent.ts
++++ b/src/fabric/ModalScreenNativeComponent.ts
+@@ -138,6 +138,6 @@ type ComponentType = HostComponent<NativeProps>;
+ interface NativeCommands {
+   selectDetent: (
 -    viewRef: React.ComponentRef<ComponentType>,
 +    viewRef: React.ElementRef<ComponentType>,
-     id: string,
-     // We use the array here only due to codegen limitation. We're using only
-     // the first index of the array.
+     index: CT.Int32,
+   ) => void;
+ }
+diff --git a/src/fabric/ScreenNativeComponent.ts b/src/fabric/ScreenNativeComponent.ts
+index d122905de0afa7aad6f54f515f17159a18f39581..8636c71eb55caec4e9e89bda47483def55a73693 100644
+--- a/src/fabric/ScreenNativeComponent.ts
++++ b/src/fabric/ScreenNativeComponent.ts
+@@ -142,6 +142,6 @@ type ComponentType = HostComponent<NativeProps>;
+ interface NativeCommands {
+   selectDetent: (
+-    viewRef: React.ComponentRef<ComponentType>,
++    viewRef: React.ElementRef<ComponentType>,
+     index: CT.Int32,
+   ) => void;
+ }
+diff --git a/src/fabric/SearchBarNativeComponent.ts b/src/fabric/SearchBarNativeComponent.ts
+index f73aa6fb523e6b030769eb17336d2151985049b2..1ea595968a869eead33d3819fd9954c123fa4d67 100644
+--- a/src/fabric/SearchBarNativeComponent.ts
++++ b/src/fabric/SearchBarNativeComponent.ts
+@@ -76,15 +76,15 @@ export interface NativeProps extends ViewProps {
+ type ComponentType = HostComponent<NativeProps>;
+ 
+ interface NativeCommands {
+-  blur: (instance: React.ComponentRef<ComponentType>) => void;
+-  focus: (instance: React.ComponentRef<ComponentType>) => void;
+-  clearText: (instance: React.ComponentRef<ComponentType>) => void;
++  blur: (instance: React.ElementRef<ComponentType>) => void;
++  focus: (instance: React.ElementRef<ComponentType>) => void;
++  clearText: (instance: React.ElementRef<ComponentType>) => void;
+   toggleCancelButton: (
+-    instance: React.ComponentRef<ComponentType>,
++    instance: React.ElementRef<ComponentType>,
+     flag: boolean,
+   ) => void;
+-  setText: (instance: React.ComponentRef<ComponentType>, text: string) => void;
+-  cancelSearch: (instance: React.ComponentRef<ComponentType>) => void;
++  setText: (instance: React.ElementRef<ComponentType>, text: string) => void;
++  cancelSearch: (instance: React.ElementRef<ComponentType>) => void;
+ }
+ 
+ export const Commands: NativeCommands = codegenNativeCommands<NativeCommands>({
+diff --git a/src/fabric/gamma/split/SplitHostNativeComponent.ts b/src/fabric/gamma/split/SplitHostNativeComponent.ts
+index 635d1c55d45e514bf6a21945faefa272fae05b40..b4868362aee0b1039c554c25adecb8c2637d7453 100644
+--- a/src/fabric/gamma/split/SplitHostNativeComponent.ts
++++ b/src/fabric/gamma/split/SplitHostNativeComponent.ts
+@@ -112,11 +112,11 @@ type ComponentType = HostComponent<NativeProps>;
+ 
+ interface NativeCommands {
+   showColumn: (
+-    viewRef: React.ComponentRef<ComponentType>,
++    viewRef: React.ElementRef<ComponentType>,
+     column: string,
+   ) => void;
+   hideColumn: (
+-    viewRef: React.ComponentRef<ComponentType>,
++    viewRef: React.ElementRef<ComponentType>,
+     column: string,
+   ) => void;
+ }
+diff --git a/src/fabric/gamma/stack/StackHeaderConfigAndroidNativeComponent.ts b/src/fabric/gamma/stack/StackHeaderConfigAndroidNativeComponent.ts
+index ee30d551450ec3d3092e3f3ff9059eeecf850e30..b87cc4471553042b668ed8219c25766d2abf9655 100644
+--- a/src/fabric/gamma/stack/StackHeaderConfigAndroidNativeComponent.ts
++++ b/src/fabric/gamma/stack/StackHeaderConfigAndroidNativeComponent.ts
+@@ -127,7 +127,7 @@ type StackHeaderToolbarMenuElementUpdateNativeAndroid =
+ 
+ export interface NativeCommands {
+   updateToolbarMenuElements: (
+-    viewRef: React.ComponentRef<ComponentType>,
++    viewRef: React.ElementRef<ComponentType>,
+     updates: StackHeaderToolbarMenuElementUpdateNativeAndroid[],
+   ) => void;
+ }
+diff --git a/src/fabric/gamma/stack/StackHeaderConfigIOSNativeComponent.ts b/src/fabric/gamma/stack/StackHeaderConfigIOSNativeComponent.ts
+index a1d1eaab0e305ab5d32e5c8f315234a32c3a520f..3e80d58d05475ea191c45f985df426980947b6dd 100644
+--- a/src/fabric/gamma/stack/StackHeaderConfigIOSNativeComponent.ts
++++ b/src/fabric/gamma/stack/StackHeaderConfigIOSNativeComponent.ts
+@@ -48,13 +48,13 @@ export interface NativeMenuElementOptionsIOS {
+ 
+ export interface NativeCommands {
+   setMenuItemOptions: (
+-    viewRef: React.ComponentRef<ComponentType>,
++    viewRef: React.ElementRef<ComponentType>,
+     menuElementId: string,
+     // Array wrapper due to codegen limitation — only the first element is used.
+     options: NativeMenuElementOptionsIOS[],
+   ) => void;
+   setMenuOptions: (
+-    viewRef: React.ComponentRef<ComponentType>,
++    viewRef: React.ElementRef<ComponentType>,
+     menuElementId: string,
+     // Array wrapper due to codegen limitation — only the first element is used.
+     options: NativeMenuElementOptionsIOS[],

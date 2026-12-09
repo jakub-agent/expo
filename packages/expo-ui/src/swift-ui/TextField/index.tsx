@@ -1,11 +1,12 @@
-import { requireNativeView } from 'expo';
+import { type SharedObject } from 'expo';
 import type { Ref } from 'react';
 
-import { getStateId, type ObservableState, useWorkletProp, worklets } from '../../State';
+import { type ObservableState, useWorkletProp, worklets } from '../../State';
+import { useHostedTextInput } from '../../keyboard';
 import type { ViewEvent } from '../../types';
 import { Slot } from '../SlotView';
-import { createViewModifierEventListener } from '../modifiers/utils';
 import type { CommonViewModifierProps } from '../types';
+import { requireExpoUIView, withModifiers } from '../utils';
 
 /**
  * Can be used for imperatively focusing and setting text/selection on the `TextField` component.
@@ -43,7 +44,7 @@ export interface TextFieldProps extends CommonViewModifierProps {
    * @platform ios 18.0+ tvos 18.0+
    */
   selection?: ObservableState<TextFieldSelection>;
-  /** Maximum number of characters allowed. Truncates natively as the user types. */
+  /** Maximum number of UTF-16 code units allowed, as JavaScript counts string length. Truncates natively as the user types. */
   maxLength?: number;
   /** If true, the text field will be focused automatically when mounted. @default false */
   autoFocus?: boolean;
@@ -82,22 +83,17 @@ export interface TextFieldProps extends CommonViewModifierProps {
   children?: React.ReactNode;
 }
 
-export type NativeTextFieldProps = Omit<
+type NativeTextFieldProps = Omit<
   TextFieldProps,
-  'text' | 'selection' | 'onTextChange' | 'onFocusChange' | 'onSelectionChange'
+  'onTextChange' | 'onFocusChange' | 'onSelectionChange'
 > &
   ViewEvent<'onTextChange', { value: string }> &
   ViewEvent<'onFocusChange', { value: boolean }> &
   ViewEvent<'onSelectionChange', { start: number; end: number }> & {
-    text?: number | null;
-    selection?: number | null;
-    onTextChangeSync?: number | null;
+    onTextChangeSync?: SharedObject | null;
   };
 
-const TextFieldNativeView: React.ComponentType<NativeTextFieldProps> = requireNativeView(
-  'ExpoUI',
-  'TextFieldView'
-);
+const TextFieldNativeView = requireExpoUIView<NativeTextFieldProps>('TextFieldView');
 
 function Placeholder({ children }: { children: React.ReactNode }) {
   return <Slot name="placeholder">{children}</Slot>;
@@ -107,31 +103,27 @@ function Placeholder({ children }: { children: React.ReactNode }) {
  * Renders a SwiftUI `TextField`.
  */
 export function TextField(props: TextFieldProps) {
-  const {
-    text,
-    selection,
-    onTextChange,
-    onFocusChange,
-    onSelectionChange,
-    modifiers,
-    ...restProps
-  } = props;
+  const { text, selection, onTextChange, onFocusChange, onSelectionChange, ref, ...restProps } =
+    props;
 
   const isWorklet = !!onTextChange && !!worklets?.isWorkletFunction?.(onTextChange);
   const workletCallback = useWorkletProp(isWorklet ? onTextChange : undefined, 'onTextChange');
+  // `blurOnUnmount`: a field left first responder while its row is removed makes UIKit
+  // assert ("refused to resign"); native teardown hooks run too late to clear SwiftUI's
+  // `@FocusState`. https://github.com/expo/expo/issues/49348
+  const hosted = useHostedTextInput<TextFieldRef>(ref, onFocusChange, { blurOnUnmount: true });
 
   return (
     <TextFieldNativeView
-      {...restProps}
-      modifiers={modifiers}
-      {...(modifiers ? createViewModifierEventListener(modifiers) : undefined)}
-      text={getStateId(text)}
-      selection={getStateId(selection)}
-      onTextChangeSync={getStateId(workletCallback)}
+      {...withModifiers(restProps)}
+      ref={hosted.ref}
+      text={text}
+      selection={selection}
+      onTextChangeSync={workletCallback}
       onTextChange={
         !isWorklet && onTextChange ? (event) => onTextChange(event.nativeEvent.value) : undefined
       }
-      onFocusChange={onFocusChange ? (event) => onFocusChange(event.nativeEvent.value) : undefined}
+      onFocusChange={(event) => hosted.onFocusChange(event.nativeEvent.value)}
       onSelectionChange={
         onSelectionChange
           ? (event) =>

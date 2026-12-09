@@ -4,6 +4,7 @@
  * This source code is licensed under the MIT license found in the
  * LICENSE file in the root directory of this source tree.
  */
+import { getOriginalEnv } from '@expo/env';
 import type {
   ReadOnlyGraph,
   MixedOutput,
@@ -15,15 +16,13 @@ import countLines from '@expo/metro/metro/lib/countLines';
 
 import type { SerializerParameters } from './withExpoSerializers';
 
-const debug = require('debug')('expo:metro-config:serializer:env-var') as typeof console.log;
-
 export function getTransformEnvironment(url: string): string | null {
   const match = url.match(/[&?]transform\.environment=([^&]+)/);
   return match?.[1] ?? null;
 }
 
 function getAllExpoPublicEnvVars(
-  inputEnv: NodeJS.ProcessEnv = process.env
+  inputEnv: Record<string, string | undefined> = process.env
 ): Record<string, string> {
   // Create an object containing all environment variables that start with EXPO_PUBLIC_
   const env: Record<string, string> = {};
@@ -60,7 +59,6 @@ export function serverPreludeSerializerPlugin(
   if (isServerEnvironment(graph, options)) {
     const prelude = preModules.find((module) => module.path === '__prelude__');
     if (prelude) {
-      debug('Stripping environment variable polyfill in server environment.');
       // TODO: The module output type should be upcast
       const data = prelude.output[0]?.data as any;
       data.code = data.code
@@ -69,6 +67,7 @@ export function serverPreludeSerializerPlugin(
           /process\.env=process\.env\|\|{};process\.env\.NODE_ENV=process\.env\.NODE_ENV\|\|"\w+";/,
           ''
         );
+      data.lineCount = countLines(data.code);
     }
   }
   return [entryPoint, preModules, graph, options];
@@ -82,16 +81,12 @@ export function environmentVariableSerializerPlugin(
 ): SerializerParameters {
   // Skip replacement in Node.js environments.
   if (isServerEnvironment(graph, options)) {
-    debug('Skipping environment variable inlining in Node.js environment.');
     return [entryPoint, preModules, graph, options];
   }
 
   // In development, we need to add the process.env object to ensure it
   // persists between Fast Refresh updates.
   if (!options.dev) {
-    debug(
-      'Skipping environment variable inlining in production environment in favor of babel-preset-expo inlining with source maps.'
-    );
     return [entryPoint, preModules, graph, options];
   }
 
@@ -99,12 +94,12 @@ export function environmentVariableSerializerPlugin(
 
   const prelude = preModules.find((module) => module.path === '\0polyfill:environment-variables');
   if (prelude) {
-    debug('Injecting environment variables in virtual module.');
-
     // TODO: The module type should be upcast
     const data = prelude.output[0]?.data as any;
     // !!MUST!! be one line in order to ensure Metro's asymmetric serializer system can handle it.
     data.code = code;
+    data.lineCount = countLines(data.code);
+    data.map = { mappings: '', names: [] };
     return [entryPoint, preModules, graph, options];
   }
 
@@ -125,7 +120,6 @@ export function environmentVariableSerializerPlugin(
 
 export function getEnvVarDevString(env: NodeJS.ProcessEnv = process.env) {
   // Set the process.env object to the current environment variables object
-  // ensuring they aren't iterable, settable, or enumerable.
   const str =
     `process.env=Object.defineProperties(process.env, {` +
     Object.keys(getAllExpoPublicEnvVars(env))
@@ -134,7 +128,11 @@ export function getEnvVarDevString(env: NodeJS.ProcessEnv = process.env) {
       )
       .join(',') +
     '});';
-  const code = '/* HMR env vars from Expo CLI (dev-only) */ ' + str;
+  const overrideKeys = Object.keys(getAllExpoPublicEnvVars(getOriginalEnv(env)));
+  const code =
+    '/* HMR env vars from Expo CLI (dev-only) */ ' +
+    str +
+    `Object.defineProperty(process.env, Symbol.for("expo.env.overrides"), { configurable: true, value: ${JSON.stringify(overrideKeys)} });`;
 
   const lineCount = countLines(code);
   if (lineCount !== 1) {
@@ -158,7 +156,7 @@ function getEnvPrelude(code: string): Module<MixedOutput> {
         type: 'js/script/virtual',
         data: {
           code,
-          lineCount: 1,
+          lineCount: countLines(code),
           map: [],
         },
       },

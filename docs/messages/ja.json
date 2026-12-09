@@ -9,9 +9,10 @@
   "onThisPage": "このページの内容",
   "navHome": "ホーム",
   "navGuides": "ガイド",
-  "navEas": "EAS",
+  "navEas": "Expo Services",
   "navReference": "リファレンス",
   "navLearn": "学習",
+  "skipToMainContent": "メインコンテンツにスキップ",
   "headerBlog": "ブログ",
   "headerChangelog": "変更履歴",
   "headerStarOnGitHub": "GitHub でスターを付ける",
@@ -31,7 +32,7 @@
   "footerShareFeedback": "フィードバックを共有する",
   "footerAskOnForums": "フォーラムで質問する",
   "footerEditPage": "このページを編集する",
-  "footerLlmsView": "<llmsLink>llms.txt</llmsLink> と <fullLink>{fullName}</fullLink> を表示",
+  "footerLlmsView": "<llmsLink>llms.txt</llmsLink> を表示",
   "footerNewsletterTitle": "Expo ニュースレターに登録する",
   "footerSignUp": "登録",
   "footerThankYouSignUp": "ご登録ありがとうございます！💙",
@@ -43,5 +44,7 @@
   "progressTrackerNext": "次へ：{title}",
   "prerequisitesHeading": "前提条件",
   "prerequisitesRequirementSingular": "件",
-  "prerequisitesRequirementPlural": "件"
+  "prerequisitesRequirementPlural": "件",
+  "sidebarResetTutorial": "チュートリアルをリセット",
+  "sidebarTutorialProgress": "{completed} / {total}"
 }

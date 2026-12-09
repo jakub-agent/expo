@@ -1,4 +1,5 @@
 import type { OptionValues } from 'commander';
+import { getConfig } from 'expo/config';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -18,12 +19,15 @@ import type {
 const HOST_PROVIDED_FRAMEWORKS_KEY = 'ios.brownfieldHostProvidedFrameworks';
 
 export const resolveBuildConfigAndroid = (options: OptionValues): AndroidConfig => {
-  const variant = resolveVariant(options);
+  const fused = !!options.fused;
+  const variant: BuildVariant = resolveVariant(options);
+  const library = resolveLibrary(options);
   return {
     ...resolveCommonConfig(options),
-    library: resolveLibrary(options),
-    tasks: resolveTaskArray(options, variant),
+    library,
+    tasks: resolveTaskArray(options, variant, { fused, library }),
     variant,
+    fused,
   };
 };
 
@@ -37,11 +41,13 @@ export const resolveBuildConfigIos = (options: OptionValues): IosConfig => {
   const buildProductsPath = path.join(derivedDataPath, 'Build/Products');
 
   const buildConfiguration = resolveBuildConfiguration(options);
-  const device = path.join(buildProductsPath, `${buildConfiguration.toLowerCase()}-iphoneos`);
+  const { deviceSdk, simulatorSdk, destinations } =
+    APPLE_PLATFORMS[resolveApplePlatform(!!options.verbose)];
+  const device = path.join(buildProductsPath, `${buildConfiguration.toLowerCase()}-${deviceSdk}`);
   const scheme = resolveScheme(options);
   const simulator = path.join(
     buildProductsPath,
-    `${buildConfiguration.toLowerCase()}-iphonesimulator`
+    `${buildConfiguration.toLowerCase()}-${simulatorSdk}`
   );
   // Detect prebuilt Expo module xcframeworks dropped into ios/Pods/ when the project's
   // expo-build-properties config sets `ios.usePrecompiledModules` (or the user ran
@@ -69,6 +75,7 @@ export const resolveBuildConfigIos = (options: OptionValues): IosConfig => {
     buildConfiguration,
     derivedDataPath,
     device,
+    destinations,
     hostProvidedFrameworks: resolveHostProvidedFrameworks(options),
     simulator,
     scheme: resolveScheme(options),
@@ -159,13 +166,64 @@ const resolveLibrary = (options: OptionValues): string => {
   return options.library || findBrownfieldLibrary();
 };
 
-const resolveTaskArray = (options: OptionValues, variant: BuildVariant): string[] => {
+const resolveTaskArray = (
+  options: OptionValues,
+  variant: BuildVariant,
+  fusedOpts: { fused: boolean; library: string }
+): string[] => {
   const tasks: string[] = options.task ?? [];
-  const repoTasks = (options.repository ?? []).map((repo: string) =>
-    buildPublishingTask(variant, repo)
+  let repositories: string[] = options.repository ?? [];
+  if (tasks.length === 0 && repositories.length === 0) {
+    repositories = resolveLocalRepositoriesFromAppConfig(!!options.verbose);
+    if (repositories.length > 0) {
+      console.info(
+        `No --repo or --task specified; defaulting to local repositories from the app config: ${repositories.join(', ')}`
+      );
+    }
+  }
+  // In `--fused` mode, `--all` expands to separate Debug + Release task
+  // invocations against the matching sibling subprojects.
+  const variantsForRepoTasks: BuildVariant[] =
+    fusedOpts.fused && variant === 'All' ? ['Debug', 'Release'] : [variant];
+  const repoTasks = repositories.flatMap((repo) =>
+    variantsForRepoTasks.map((v) => buildPublishingTask(v, repo, fusedOpts))
   );
 
   return Array.from(new Set([...tasks, ...repoTasks]));
+};
+
+const resolveLocalRepositoriesFromAppConfig = (verbose: boolean): string[] => {
+  let publishing: unknown;
+  try {
+    const { exp } = getConfig(process.cwd(), { skipSDKVersionRequirement: true });
+    const plugin = exp.plugins?.find(
+      (entry): entry is [string, any] => Array.isArray(entry) && entry[0] === 'expo-brownfield'
+    );
+    publishing = plugin?.[1]?.android?.publishing;
+  } catch (error) {
+    // App config could not be evaluated here — fall through to the plugin's
+    // default publishing target below.
+    if (verbose) {
+      console.warn(
+        `Could not read \`android.publishing\` from the app config, falling back to MavenLocal: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      );
+    }
+  }
+
+  const entries =
+    Array.isArray(publishing) && publishing.length > 0 ? publishing : [{ type: 'localMaven' }];
+  const repositories = entries.flatMap((entry) => {
+    if (entry?.type === 'localMaven') {
+      return ['MavenLocal'];
+    }
+    if (entry?.type === 'localDirectory' && typeof entry?.name === 'string') {
+      return [entry.name];
+    }
+    return [];
+  });
+  return Array.from(new Set(repositories));
 };
 
 const resolveVariant = (options: OptionValues): BuildVariant => {
@@ -195,6 +253,33 @@ const resolveBuildConfiguration = (options: OptionValues): BuildConfiguration =>
 
 const resolveScheme = (options: OptionValues): string => {
   return options.scheme || findScheme();
+};
+
+// xcodebuild names the product directories after the SDK (appletvos vs iphoneos).
+const APPLE_PLATFORMS = {
+  ios: {
+    deviceSdk: 'iphoneos',
+    simulatorSdk: 'iphonesimulator',
+    destinations: ['generic/platform=iphoneos', 'generic/platform=iphonesimulator'],
+  },
+  tvos: {
+    deviceSdk: 'appletvos',
+    simulatorSdk: 'appletvsimulator',
+    destinations: ['generic/platform=tvOS', 'generic/platform=tvOS Simulator'],
+  },
+};
+
+// A tvOS project (e.g. from react-native-tvos) declares `platform :tvos` in its Podfile.
+const resolveApplePlatform = (verbose: boolean): keyof typeof APPLE_PLATFORMS => {
+  const podfile = path.join(process.cwd(), 'ios/Podfile');
+  const platform =
+    fs.existsSync(podfile) && /^\s*platform\s+:tvos/m.test(fs.readFileSync(podfile, 'utf8'))
+      ? 'tvos'
+      : 'ios';
+  if (verbose) {
+    console.log(`Detected Apple platform: ${platform}`);
+  }
+  return platform;
 };
 
 const resolveWorkspace = (options: OptionValues): string => {

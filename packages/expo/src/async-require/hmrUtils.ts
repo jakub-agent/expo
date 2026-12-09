@@ -1,6 +1,6 @@
 import * as devLoadingViewEmitter from '../devLoadingViewEmitter';
+import { getFullBundlerUrl as getFullBundlerUrlHelper } from '../utils/getFullBundlerUrl';
 import { HMRMetroBuildError } from './buildErrors';
-import { getFullBundlerUrl as getFullBundlerUrlHelper } from './getFullBundlerUrl';
 
 export function getFullBundlerUrl(_: {
   serverScheme?: string;
@@ -21,6 +21,9 @@ export function showLoading(message: string, _type: 'load' | 'refresh') {
 export function hideLoading() {
   devLoadingViewEmitter.emit('devLoadingView:hide', {});
 }
+
+// The Fast Refresh indicator on web shows no text and has no way to dismiss it.
+export function showDisconnectedBanner() {}
 
 export function resetErrorOverlay() {
   // @ts-expect-error

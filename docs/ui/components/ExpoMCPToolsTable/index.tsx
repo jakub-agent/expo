@@ -2,7 +2,7 @@ import { Cell, Row, Table } from '~/ui/components/Table';
 import { CODE } from '~/ui/components/Text';
 import { renderDescription } from '~/ui/components/utils/renderDescription';
 
-import mcpData from './data/expo-mcp-tools.json';
+import mcpData from './data/expo-mcp-tools.json' with { type: 'json' };
 
 type MCPTool = {
   name: string;
@@ -35,7 +35,7 @@ function formatAvailability(tool: { availability: string; requirements?: string 
 
 export function ExpoMCPToolsTable() {
   return (
-    <Table headers={['Tool', 'Description', 'Example Prompt', 'Availability']}>
+    <Table headers={['Tool', 'Description', 'Example prompt', 'Availability']}>
       {data.tools.map(tool => (
         <Row key={tool.name}>
           <Cell>

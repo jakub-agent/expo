@@ -2,8 +2,26 @@ import type { FunctionComponent, ReactElement, ReactNode } from 'react';
 import { isValidElement } from 'react';
 
 import { Group } from '../primitives';
+import type { Href } from '../types';
 
-export type ProtectedProps = { guard: boolean; children?: ReactNode };
+/**
+ * A route of the navigator that contains the `Protected` component, by its name, such as
+ * `account` or `profile/[id]`.
+ */
+export type ProtectedRedirectRoute = { name: string; params?: object };
+
+export type ProtectedProps = {
+  guard: boolean;
+  /**
+   * Where to go when `guard` is false. Defaults to the containing navigator's anchor.
+   *
+   * A route name of the same navigator, or a route name with params, replaces the protected
+   * screen in the same render. Any other string or href object is a link that the protected
+   * screen redirects to.
+   */
+  redirectTo?: Href | (string & {}) | ProtectedRedirectRoute;
+  children?: ReactNode;
+};
 
 export const Protected = Group as FunctionComponent<ProtectedProps>;
 

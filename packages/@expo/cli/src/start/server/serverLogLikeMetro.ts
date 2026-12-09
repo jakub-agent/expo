@@ -16,8 +16,6 @@ import type { StackFrame } from './metro/log-box/LogBoxSymbolication';
 import { parseErrorStack } from './metro/log-box/LogBoxSymbolication';
 import { getStackAsFormattedLog } from './metro/metroErrorInterface';
 
-const debug = require('debug')('expo:metro:logger') as typeof console.log;
-
 const CONSOLE_METHODS = [
   'trace',
   'info',
@@ -32,12 +30,32 @@ const CONSOLE_METHODS = [
 
 type ConsoleMethod = (typeof CONSOLE_METHODS)[number];
 
+type ServerLogPrinter = (level: ConsoleMethod, data: unknown[]) => void;
+
+let serverLogPrinter: ServerLogPrinter | null = null;
+
+/** Sends console calls from server code to `printer`, in place of printing them like Metro. */
+export function setServerLogPrinter(printer: ServerLogPrinter | null): void {
+  serverLogPrinter = printer;
+}
+
 const groupStack: any = [];
 let collapsedGuardTimer: ReturnType<typeof setTimeout> | undefined;
 
-export function logLikeMetro(
+export function printConsoleCall(
   originalLogFunction: (...args: any[]) => void,
   level: ConsoleMethod,
+  platform: string | null,
+  ...data: any[]
+) {
+  printConsoleCallWithChip(originalLogFunction, level, null, platform, ...data);
+}
+
+/** Prints like `printConsoleCall`, with the level chip's text set by the caller. */
+export function printConsoleCallWithChip(
+  originalLogFunction: (...args: any[]) => void,
+  level: ConsoleMethod,
+  chip: string | null,
   platform: string | null,
   ...data: any[]
 ) {
@@ -84,7 +102,7 @@ export function logLikeMetro(
       platform && platform !== 'BRIDGE' && platform !== 'NOBRIDGE' ? chalk.bold`${platform} ` : '';
     originalLogFunction(
       modePrefix +
-        color.bold(` ${logFunction.toUpperCase()} `) +
+        color.bold(` ${chip ?? logFunction.toUpperCase()} `) +
         ''.padEnd(groupStack.length * 2, ' '),
       ...data
     );
@@ -155,9 +173,8 @@ export function parseErrorStringToObject(errorString: string) {
       message,
       stack: parsedStack,
     };
-  } catch (e) {
+  } catch {
     // If parsing fails, return the original error string
-    debug('Failed to parse error stack:', e);
     return null;
   }
 }
@@ -206,7 +223,11 @@ function augmentLogsInternal(projectRoot: string) {
           }
         }
 
-        logLikeMetro(originalFn, name, 'λ', ...args);
+        if (serverLogPrinter) {
+          serverLogPrinter(name, args);
+        } else {
+          printConsoleCall(originalFn, name, 'λ', ...args);
+        }
       } else {
         originalFn(...args);
       }

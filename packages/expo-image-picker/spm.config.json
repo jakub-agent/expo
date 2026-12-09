@@ -4,19 +4,18 @@
     {
       "name": "ExpoImagePicker",
       "podName": "ExpoImagePicker",
-      "platforms": ["iOS(.v16)"],
+      "platforms": ["iOS(\"16.4\")"],
       "externalDependencies": [
         "ReactNativeDependencies",
         "React",
         "Hermes",
         "expo-modules-core/ExpoModulesCore"
       ],
+      "swiftLanguageVersions": ["5"],
       "targets": [
         {
           "type": "swift",
           "name": "ExpoImagePicker",
-          "path": "ios",
-          "pattern": "**/*.swift",
           "dependencies": [
             "Hermes",
             "React",

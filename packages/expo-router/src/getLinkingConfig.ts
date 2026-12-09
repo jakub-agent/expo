@@ -1,15 +1,14 @@
 import { Platform } from 'expo';
+import * as Linking from 'expo-linking';
 
 import type { RouteNode } from './Route';
 import { INTERNAL_SLOT_NAME, NOT_FOUND_ROUTE_NAME, SITEMAP_ROUTE_NAME } from './constants';
-import type { Options, State } from './fork/getPathFromState';
+import type { State } from './fork/getPathFromState';
 import { getReactNavigationConfig } from './getReactNavigationConfig';
-import { applyRedirects } from './getRoutesRedirects';
-import type { UrlObject } from './global-state/getRouteInfoFromState';
-import type { StoreRedirects } from './global-state/router-store';
+import { resolveIncomingRedirect } from './getRoutesRedirects';
+import type { StoreRedirects } from './global-state/types';
 import { getInitialURL, getPathFromState, getStateFromPath, subscribe } from './link/linking';
 import type { LinkingOptions } from './react-navigation/native';
-import { getActionFromState } from './react-navigation/native';
 import type { NativeIntent, RequireContext } from './types';
 
 export function getNavigationConfig(
@@ -49,6 +48,7 @@ export function getNavigationConfig(
 export type ExpoLinkingOptions<T extends object = Record<string, unknown>> = LinkingOptions<T> & {
   getPathFromState: typeof getPathFromState;
   getStateFromPath: typeof getStateFromPath;
+  openInitialExternalRedirect: () => void;
 };
 
 export type LinkingConfigOptions = {
@@ -67,7 +67,6 @@ interface RouterOptions {
 export function getLinkingConfig(
   routes: RouteNode,
   context: RequireContext,
-  getRouteInfo: () => UrlObject,
   {
     metaOnly = true,
     serverUrl,
@@ -77,9 +76,10 @@ export function getLinkingConfig(
     notFound,
   }: LinkingConfigOptions & RouterOptions
 ): ExpoLinkingOptions {
-  // Returning `undefined` / `null from `getInitialURL` are valid values, so we need to track if it's been called.
+  // Returning `undefined` / `null` from `getInitialURL` are valid values, so we need to track if it's been called.
   let hasCachedInitialUrl = false;
   let initialUrl: ReturnType<typeof getInitialURL> | undefined;
+  let initialExternalHref: string | undefined;
 
   const nativeLinkingKey = context
     .keys()
@@ -87,6 +87,35 @@ export function getLinkingConfig(
   const nativeLinking: NativeIntent | undefined = nativeLinkingKey
     ? context(nativeLinkingKey)
     : undefined;
+
+  function stageInitialExternalRedirect(
+    href: ReturnType<typeof resolveIncomingRedirect>
+  ): href is { externalHref: string } {
+    if (href && typeof href !== 'string') {
+      initialExternalHref = href.externalHref;
+      return true;
+    }
+    return false;
+  }
+
+  function redirectInitialUrl(url: string | null | undefined) {
+    const href = resolveIncomingRedirect(url, redirects);
+    if (stageInitialExternalRedirect(href)) {
+      return '/';
+    }
+    if (href && typeof nativeLinking?.redirectSystemPath === 'function') {
+      const rewritten = nativeLinking.redirectSystemPath({ path: href, initial: true });
+      return rewritten instanceof Promise
+        ? rewritten.then(checkRewrittenPath)
+        : checkRewrittenPath(rewritten);
+    }
+    return checkRewrittenPath(href);
+  }
+
+  function checkRewrittenPath(path: string | null | undefined) {
+    const href = resolveIncomingRedirect(path, redirects, true);
+    return stageInitialExternalRedirect(href) ? '/' : href;
+  }
 
   const config = getNavigationConfig(routes, metaOnly, {
     sitemap: skipGenerated ? false : sitemap,
@@ -103,7 +132,7 @@ export function getLinkingConfig(
     // then `/index` would be used on web and `/settings` would be used on native.
     getInitialURL() {
       // Expo Router calls `getInitialURL` twice, which may confuse the user if they provide a custom `getInitialURL`.
-      // Therefor we memoize the result.
+      // Therefore we memoize the result.
       if (!hasCachedInitialUrl) {
         if (Platform.OS === 'web') {
           initialUrl = serverUrl ?? getInitialURL();
@@ -111,28 +140,24 @@ export function getLinkingConfig(
           initialUrl = serverUrl ?? getInitialURL();
 
           if (typeof initialUrl === 'string') {
-            initialUrl = applyRedirects(initialUrl, redirects);
-            if (initialUrl && typeof nativeLinking?.redirectSystemPath === 'function') {
-              initialUrl = nativeLinking.redirectSystemPath({ path: initialUrl, initial: true });
-            }
+            initialUrl = redirectInitialUrl(initialUrl);
           } else if (initialUrl) {
-            initialUrl = initialUrl.then((url) => {
-              url = applyRedirects(url, redirects);
-              if (url && typeof nativeLinking?.redirectSystemPath === 'function') {
-                return nativeLinking.redirectSystemPath({ path: url, initial: true });
-              }
-              return url;
-            });
+            initialUrl = initialUrl.then(redirectInitialUrl);
           }
         }
         hasCachedInitialUrl = true;
       }
       return initialUrl;
     },
-    subscribe: subscribe(nativeLinking, redirects),
-    getStateFromPath: <ParamList extends object>(path: string, options?: Options<ParamList>) => {
-      return getStateFromPath(path, options, getRouteInfo().segments);
+    openInitialExternalRedirect() {
+      if (initialExternalHref) {
+        const href = initialExternalHref;
+        initialExternalHref = undefined;
+        Linking.openURL(href);
+      }
     },
+    subscribe: subscribe(nativeLinking, redirects),
+    getStateFromPath,
     getPathFromState(state: State, options: Parameters<typeof getPathFromState>[1]) {
       return (
         getPathFromState(state, {
@@ -142,9 +167,6 @@ export function getLinkingConfig(
         }) ?? '/'
       );
     },
-    // Add all functions to ensure the types never need to fallback.
-    // This is a convenience for usage in the package.
-    getActionFromState,
   };
 }
 

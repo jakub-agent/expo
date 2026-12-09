@@ -3,12 +3,14 @@
 import ExpoModulesCore
 import Photos
 
-// swiftlint:disable redundant_optional_initialization - Initialization with nil is necessary
-internal struct LivePhotoAsset: Record {
-  @Field var photoUri: URL? = nil
-  @Field var pairedVideoUri: URL? = nil
+@Record
+internal struct LivePhotoAsset {
+  var photoUri: URL?
+  var pairedVideoUri: URL?
 
-  func toLivePhotoStream(targetSize: CGSize, contentFit: ContentFit = .contain) throws -> AsyncThrowingStream<(Bool, PHLivePhoto), Error> {
+  func toLivePhotoStream(targetSize: CGSize, contentFit: ContentFit = .contain) throws -> AsyncThrowingStream<
+    (Bool, PHLivePhoto), Error
+  > {
     guard let photoUri, let pairedVideoUri else {
       throw InvalidSourceException("the `photoUri` and `pairedVideoUri` have to be provided")
     }
@@ -23,8 +25,7 @@ internal struct LivePhotoAsset: Record {
   }
 }
 
-struct LivePhotoLoadError: Record {
-  @Field
+@Record
+struct LivePhotoLoadError {
   var message: String = "Unknown error"
 }
-// swiftlint:enable redundant_optional_initialization

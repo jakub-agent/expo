@@ -4,28 +4,25 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
-import android.util.Log
 import androidx.core.net.toUri
 import com.facebook.react.bridge.ReactContext
 import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.devsupport.HMRClient
 import com.facebook.react.devsupport.interfaces.DevSupportManager
 import expo.modules.devmenu.DevMenuSettings
+import expo.modules.devmenu.api.CustomPerformanceMonitor
 import expo.modules.devmenu.api.DevMenuApi
 import expo.modules.devmenu.compose.DevMenuAction
-import expo.modules.devmenu.websockets.DevMenuMetroClient
-import kotlinx.coroutines.DelicateCoroutinesApi
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.GlobalScope
-import kotlinx.coroutines.launch
 import java.lang.ref.WeakReference
-import java.lang.reflect.Proxy
 
 class DevMenuDevToolsDelegate(
-  private val weakDevSupportManager: WeakReference<out DevSupportManager>
+  private val devSupportManagerProvider: () -> DevSupportManager?
 ) {
+  constructor(weakDevSupportManager: WeakReference<out DevSupportManager>) :
+    this({ weakDevSupportManager.get() })
+
   private val devSupportManager: DevSupportManager?
-    get() = weakDevSupportManager.get()
+    get() = devSupportManagerProvider()
 
   private val currentActivity: Activity?
     get() = devSupportManager?.currentActivity
@@ -68,7 +65,9 @@ class DevMenuDevToolsDelegate(
     if (DevMenuSettings.performanceMonitorNeedsOverlayPermission) {
       requestOverlaysPermission(context)
     }
-    devSupportManager.setFpsDebugEnabled(!devSettings.isFpsDebugEnabled)
+    val isShown = (devSupportManager as? CustomPerformanceMonitor)?.isPerformanceMonitorShown
+      ?: devSettings.isFpsDebugEnabled
+    devSupportManager.setFpsDebugEnabled(!isShown)
   }
 
   fun toggleFastRefresh() {
@@ -77,10 +76,11 @@ class DevMenuDevToolsDelegate(
     val nextEnabled = !internalSettings.isHotModuleReplacementEnabled
     internalSettings.isHotModuleReplacementEnabled = nextEnabled
 
+    val hmrClient = reactContext?.getJSModule(HMRClient::class.java)
     if (nextEnabled) {
-      reactContext?.callHMRClientMethod("enable")
+      hmrClient?.enable()
     } else {
-      reactContext?.callHMRClientMethod("disable")
+      hmrClient?.disable()
     }
 
     if (nextEnabled && !internalSettings.isJSDevModeEnabled) {
@@ -89,49 +89,8 @@ class DevMenuDevToolsDelegate(
     }
   }
 
-  /**
-   * Invokes a no-argument [HMRClient] method (`enable`/`disable`) without tripping a bug in React
-   * Native's bridgeless JS module proxy.
-   *
-   * When a zero-argument method is invoked through the proxy returned by [ReactContext.getJSModule],
-   * the JDK passes a `null` args array to the invocation handler. In bridgeless mode that handler
-   * (`BridgelessReactContext.BridgelessJSModuleInvocationHandler`) declares the parameter non-null,
-   * so Kotlin's null check throws a [NullPointerException] before the call ever reaches JS. We
-   * invoke the handler directly with an explicit empty args array to sidestep the null. The legacy
-   * (bridge) handler tolerates the empty array too, so this is safe on both architectures.
-   */
-  private fun ReactContext.callHMRClientMethod(methodName: String) {
-    val hmrClient = getJSModule(HMRClient::class.java) ?: return
-    val method = HMRClient::class.java.getMethod(methodName)
-    if (Proxy.isProxyClass(hmrClient.javaClass)) {
-      Proxy
-        .getInvocationHandler(hmrClient)
-        .invoke(
-          hmrClient,
-          method,
-          emptyArray<Any?>()
-        )
-    } else {
-      method.invoke(hmrClient)
-    }
-  }
-
-  @OptIn(DelicateCoroutinesApi::class)
   fun openJSInspector() {
-    val devSettings = devSettings ?: return
-    val context = context ?: return
-
-    val metroHost = "http://${devSettings.packagerConnectionSettings.debugServerHost}"
-
-    // We can use GlobalScope here because this operation is not tied to any specific lifecycle.
-    // We just want to fire and forget.
-    GlobalScope.launch(Dispatchers.Default) {
-      try {
-        DevMenuMetroClient.openJSInspector(metroHost, context.packageName)
-      } catch (e: Exception) {
-        Log.w("DevMenu", "Unable to open js inspector: ${e.message}", e)
-      }
-    }
+    devSupportManager?.openDebugger()
   }
 
   /**

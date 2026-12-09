@@ -11,13 +11,13 @@ import type { DevServerManager } from '../server/DevServerManager';
 import { KeyPressHandler } from './KeyPressHandler';
 import type { StartOptions } from './commandsTable';
 import { BLT, printHelp, printUsage } from './commandsTable';
+import { event } from './events';
 import { DevServerManagerActions } from './interactiveActions';
-
-const debug = require('debug')('expo:start:interface:startInterface') as typeof console.log;
 
 const CTRL_C = '\u0003';
 const CTRL_D = '\u0004';
 const CTRL_L = '\u000C';
+const ESCAPE = '\u001B';
 
 const PLATFORM_SETTINGS: Record<
   string,
@@ -55,10 +55,18 @@ export async function startInterfaceAsync(
   await actions.printDevServerInfoAsync(usageOptions);
 
   const onPressAsync = async (key: string) => {
-    // Auxillary commands all escape.
+    if (/^[1-9]$/.test(key) && (await actions.selectDebugTargetAsync(key))) {
+      return;
+    }
+    if (key === ESCAPE && actions.dismissDebugTargets()) {
+      return;
+    }
+
+    // Auxiliary commands all escape.
     switch (key) {
       case CTRL_C:
       case CTRL_D: {
+        actions.dismissDebugTargets();
         // Prevent terminal UI from accepting commands while the process is closing.
         // Without this, fast typers will close the server then start typing their
         // next command and have a bunch of unrelated things pop up.
@@ -103,8 +111,10 @@ export async function startInterfaceAsync(
     if (isWebSocketsEnabled) {
       switch (key) {
         case 'm':
+          event('toggle-dev-menu', {});
           return actions.toggleDevMenu();
         case 'M':
+          event('open-more-tools', {});
           return actions.openMoreToolsAsync();
       }
     }
@@ -115,6 +125,10 @@ export async function startInterfaceAsync(
       const platform = key.toLowerCase() === 'i' ? 'ios' : 'android';
 
       const shouldPrompt = ['I', 'A'].includes(key);
+      event('open-platform', {
+        platform,
+        target: shouldPrompt ? 'prompt' : PLATFORM_SETTINGS[platform]!.launchTarget,
+      });
       if (shouldPrompt) {
         Log.clear();
       }
@@ -144,6 +158,7 @@ export async function startInterfaceAsync(
 
     switch (key) {
       case 's': {
+        event('toggle-runtime-mode', {});
         Log.clear();
         if (await devServerManager.toggleRuntimeMode()) {
           usageOptions.devClient = devServerManager.options.devClient;
@@ -153,6 +168,7 @@ export async function startInterfaceAsync(
         break;
       }
       case 'w': {
+        event('open-platform', { platform: 'web', target: 'desktop' });
         try {
           await devServerManager.ensureProjectPrerequisiteAsync(WebSupportProjectPrerequisite);
           if (!platforms.includes('web')) {
@@ -166,14 +182,12 @@ export async function startInterfaceAsync(
 
         const isDisabled = !platforms.includes('web');
         if (isDisabled) {
-          debug('Web is disabled');
           // Use warnings from the web support setup.
           break;
         }
 
         // Ensure the Webpack dev server is running first
         if (!devServerManager.getWebDevServer()) {
-          debug('Starting up webpack dev server');
           await devServerManager.ensureWebDevServerRunningAsync();
           // When this is the first time webpack is started, reprint the connection info.
           await actions.printDevServerInfoAsync(usageOptions);
@@ -191,14 +205,18 @@ export async function startInterfaceAsync(
         break;
       }
       case 'c':
+        event('clear-terminal', {});
         Log.clear();
         await actions.printDevServerInfoAsync(usageOptions);
         return;
       case 'j':
+        event('open-debugger', {});
         return actions.openJsInspectorAsync();
       case 'r':
+        event('reload', {});
         return actions.reloadApp();
       case 'o':
+        event('open-editor', {});
         Log.log(`${BLT} Opening the editor...`);
         return openInEditorAsync(devServerManager.projectRoot);
     }

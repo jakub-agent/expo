@@ -1,4 +1,5 @@
-import AppMetrics, { type LogAttributeValue, type LogSeverity } from 'expo-app-metrics';
+import { type LogAttributeValue, type LogSeverity, Observe } from 'expo-observe';
+import { AppMetrics } from 'expo-observe/debug';
 import { useState } from 'react';
 import { StyleSheet, Text, TextInput } from 'react-native';
 
@@ -130,10 +131,11 @@ export function LogEventsSection() {
         return (
           <Button
             key={severity}
+            testID={`log-event-${severity}`}
             title={title}
             description={description}
             onPress={() =>
-              AppMetrics.logEvent(`debug.${severity}_button_pressed`, {
+              Observe.logEvent(`debug.${severity}_button_pressed`, {
                 severity,
                 body,
                 attributes,

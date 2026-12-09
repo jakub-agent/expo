@@ -34,6 +34,16 @@ internal class UnableToReadHandleException(reason: String) :
 internal class UnableToWriteHandleException(reason: String) :
   CodedException("Unable to write to a file handle: '$reason'")
 
+internal class UnsupportedContentUriReadWriteException :
+  CodedException(
+    "READ_WRITE mode is not supported for content:// URIs. " +
+      "Content providers may not support simultaneous read and write access. " +
+      "Use READ or WRITE mode instead."
+  )
+
+internal class UnsupportedDigestAlgorithmException(algorithm: String) :
+  CodedException("Unsupported digest algorithm: '$algorithm'.")
+
 internal class MissingAppContextException :
   CodedException("The app context is missing.")
 
@@ -42,6 +52,9 @@ internal class PickerCancelledException :
 
 internal class DestinationAlreadyExistsException :
   CodedException("Destination already exists")
+
+internal class DestinationContainsSourceException :
+  CodedException("Destination is the source or contains it, overwriting it would delete the source")
 
 internal class UnableToCopyException(reason: String) :
   CodedException("Unable to copy file or directory: $reason")

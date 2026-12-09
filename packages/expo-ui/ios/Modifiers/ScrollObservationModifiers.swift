@@ -3,7 +3,7 @@
 import ExpoModulesCore
 import SwiftUI
 
-internal struct OnScrollGeometryChangeModifier: ViewModifier, Record {
+internal struct OnScrollGeometryChangeModifier: EventDispatchingViewModifier, Record {
   // Worklet path: synchronous invocation on the UI runtime (no JS-thread dispatch).
   @Field var workletCallback: WorkletCallback?
   // JS-thread path: async event via the global modifier event dispatcher.
@@ -11,13 +11,8 @@ internal struct OnScrollGeometryChangeModifier: ViewModifier, Record {
 
   init() {}
 
-  init(from params: Dict, appContext: AppContext, eventDispatcher: EventDispatcher) throws {
-    try self = .init(from: params, appContext: appContext)
-    self.eventDispatcher = eventDispatcher
-  }
-
   func body(content: Content) -> some View {
-    if #available(iOS 18.0, tvOS 18.0, *) {
+    if #available(iOS 18.0, macOS 15.0, tvOS 18.0, *) {
       content
         .onScrollGeometryChange(for: ScrollGeometryPayload.self) { ScrollGeometryPayload($0) }
         action: { [workletCallback, eventDispatcher] _, payload in
@@ -34,18 +29,13 @@ internal struct OnScrollGeometryChangeModifier: ViewModifier, Record {
   }
 }
 
-internal struct OnScrollPhaseChangeModifier: ViewModifier, Record {
+internal struct OnScrollPhaseChangeModifier: EventDispatchingViewModifier, Record {
   var eventDispatcher: EventDispatcher?
 
   init() {}
 
-  init(from params: Dict, appContext: AppContext, eventDispatcher: EventDispatcher) throws {
-    try self = .init(from: params, appContext: appContext)
-    self.eventDispatcher = eventDispatcher
-  }
-
   func body(content: Content) -> some View {
-    if #available(iOS 18.0, tvOS 18.0, *) {
+    if #available(iOS 18.0, macOS 15.0, tvOS 18.0, *) {
       content.onScrollPhaseChange { [eventDispatcher] _, newPhase, context in
         eventDispatcher?([
           "onScrollPhaseChange": [
@@ -59,7 +49,7 @@ internal struct OnScrollPhaseChangeModifier: ViewModifier, Record {
     }
   }
 
-  @available(iOS 18.0, tvOS 18.0, *)
+  @available(iOS 18.0, macOS 15.0, tvOS 18.0, *)
   private static func phaseString(_ phase: ScrollPhase) -> String {
     return switch phase {
     case .idle: "idle"
@@ -92,7 +82,7 @@ internal struct ScrollGeometryPayload: Equatable {
   }
 }
 
-@available(iOS 18.0, tvOS 18.0, *)
+@available(iOS 18.0, macOS 15.0, tvOS 18.0, *)
 extension ScrollGeometryPayload {
   init(_ geometry: ScrollGeometry) {
     self.init(

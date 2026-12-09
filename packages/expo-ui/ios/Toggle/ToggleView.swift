@@ -3,47 +3,46 @@
 import SwiftUI
 import ExpoModulesCore
 
-internal final class ToggleProps: UIBaseViewProps {
-  @Field var isOn: Bool?
-  @Field var label: String?
-  @Field var systemImage: String?
-  var onIsOnChange = EventDispatcher()
+@ViewProps(extending: ExpoUIViewProps.self)
+public struct ToggleProps {
+  public var isOn: Bool?
+  public var label: String?
+  public var systemImage: String?
+  var onIsOnChange: (ToggleChangeEvent) -> Void
 }
 
-internal struct ToggleView: ExpoSwiftUI.View {
-  @ObservedObject var props: ToggleProps
-  @State var checked: Bool = false
+@Record
+struct ToggleChangeEvent {
+  var isOn: Bool = false
+}
 
-  init(props: ToggleProps) {
-    self.props = props
-  }
+@ExpoView<ToggleProps>
+public struct ToggleView: View {
+  // Only used when `isOn` isn't passed. While the prop is set it is the sole source of
+  // truth, so JS stays in control of what the toggle shows and can refuse a change.
+  @State private var uncontrolled = false
 
-  var body: some View {
-    makeToggle()
-      .onChange(of: checked) { newValue in
-        if props.isOn == newValue {
-          return
+  public var body: some View {
+    makeToggle(isOn: Binding(
+      get: { props.isOn ?? uncontrolled },
+      set: { newValue in
+        uncontrolled = newValue
+        if props.isOn != newValue {
+          props.onIsOnChange(ToggleChangeEvent(isOn: newValue))
         }
-        props.onIsOnChange([
-          "isOn": newValue
-        ])
       }
-      .onChange(of: props.isOn) { newValue in
-        checked = newValue ?? false
-      }
-      .onAppear {
-        checked = props.isOn ?? false
-      }
+    ))
+    .applyExpoUIViewProps(props.base, appContext: appContext)
   }
 
   @ViewBuilder
-  private func makeToggle() -> some View {
+  private func makeToggle(isOn: Binding<Bool>) -> some View {
     if let systemImage = props.systemImage, let label = props.label {
-      Toggle(label, systemImage: systemImage, isOn: $checked)
+      Toggle(label, systemImage: systemImage, isOn: isOn)
     } else if let label = props.label {
-      Toggle(label, isOn: $checked)
+      Toggle(label, isOn: isOn)
     } else {
-      Toggle(isOn: $checked) { Children() }
+      Toggle(isOn: isOn) { children }
     }
   }
 }

@@ -2,41 +2,38 @@
   "$schema": "../../tools/src/prebuilds/schemas/spm.config.schema.json",
   "products": [
     {
-      "name": "EXApplication",
-      "podName": "EXApplication",
-      "platforms": ["iOS(.v16)"],
+      "name": "ExpoApplication",
+      "podName": "ExpoApplication",
+      "platforms": ["iOS(\"16.4\")"],
       "externalDependencies": [
         "ReactNativeDependencies",
         "React",
         "Hermes",
         "expo-modules-core/ExpoModulesCore"
       ],
+      "swiftLanguageVersions": ["5"],
       "targets": [
         {
           "type": "objc",
-          "name": "EXApplication_ios_objc",
-          "moduleName": "EXApplication",
-          "path": "ios/EXApplication",
-          "pattern": "**/*.m",
-          "headerPattern": "**/*.h",
+          "name": "ExpoApplicationObjC",
+          "moduleName": "ExpoApplication",
+          "path": "ios/ExpoApplicationObjC",
           "dependencies": ["Hermes", "React", "ReactNativeDependencies"],
-          "linkedFrameworks": ["Foundation", "UIKit"],
-          "includeDirectories": ["."]
+          "linkedFrameworks": ["Foundation", "UIKit"]
         },
         {
           "type": "swift",
-          "name": "EXApplication",
-          "path": "ios",
-          "pattern": "*.swift",
+          "name": "ExpoApplication",
+          "path": "ios/ExpoApplication",
           "dependencies": [
             "Hermes",
             "React",
             "ReactNativeDependencies",
             "expo-modules-core/ExpoModulesCore",
-            "EXApplication_ios_objc"
+            "ExpoApplicationObjC"
           ],
           "linkedFrameworks": ["Foundation", "UIKit"],
-          "resources": [{ "path": "ios/PrivacyInfo.xcprivacy", "rule": "copy" }]
+          "resources": [{ "path": "ios/ExpoApplication/PrivacyInfo.xcprivacy", "rule": "copy" }]
         }
       ]
     }

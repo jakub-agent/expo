@@ -150,6 +150,7 @@ const getCommonBuildSettings = (
     SWIFT_OPTIMIZATION_LEVEL = "-Onone"; */
     PRODUCT_NAME: `"$(TARGET_NAME)"`,
     SWIFT_VERSION: '5.0',
+    OTHER_SWIFT_FLAGS: '"$(inherited) -enable-upcoming-feature ImportObjcForwardDeclarations"',
     TARGETED_DEVICE_FAMILY: `"1,2"`,
     INFOPLIST_FILE: `${targetName}/Info.plist`,
     CURRENT_PROJECT_VERSION: `"${currentProjectVersion}"`,
@@ -203,7 +204,7 @@ const findNativeTargetSection = (
 
   if (!key) {
     throw new Error(
-      'Native target key mathching predicate cannot be found in native target section of PBXProj'
+      'Native target key matching predicate cannot be found in native target section of PBXProj'
     );
   }
 

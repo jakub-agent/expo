@@ -47,4 +47,14 @@ module.exports = {
       windows: null,
     },
   },
+  // React Native SwiftPM autolinking plugin (preview). Discovered transitively by
+  // `react-native spm` when `expo` is an autolinked dependency; contributes Expo's
+  // native modules (precompiled xcframeworks + source packages) and the generated
+  // ExpoModulesProvider into the SwiftPM autolinking graph.
+  // React Native 0.88 reads the plugin only from this block; 0.89 and later read
+  // `swiftpmConfig` in package.json. Keep the two identical: React Native prints a
+  // deprecation warning when they differ.
+  spm: {
+    autolinkingPlugin: './scripts/spm/plugin.js',
+  },
 };

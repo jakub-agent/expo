@@ -1,8 +1,7 @@
-import * as queryString from 'query-string';
-
 import { matchDynamicName, matchGroupName } from '../matchers';
-import { validatePathConfig as RNValidatePathConfig, type Route } from '../react-navigation/native';
-import type { Options, State, StringifyConfig } from './getPathFromState';
+import type { Route } from '../react-navigation/native';
+import { stringifySearchParams } from '../utils/queryParams';
+import type { State, StringifyConfig } from './getPathFromState';
 
 export type ExpoOptions = {
   preserveDynamicRoutes?: boolean;
@@ -15,15 +14,6 @@ export type ExpoConfigItem = {
   initialRouteName?: string;
 };
 
-export function validatePathConfig<ParamList extends object>({
-  preserveDynamicRoutes,
-  preserveGroups,
-  shouldEncodeURISegment,
-  ...options
-}: Options<ParamList>) {
-  RNValidatePathConfig(options);
-}
-
 export function fixCurrentParams(
   allParams: Record<string, any>,
   route: Route<string> & {
@@ -34,7 +24,7 @@ export function fixCurrentParams(
   // Better handle array params
   const currentParams = Object.fromEntries(
     Object.entries(route.params!).flatMap(([key, value]) => {
-      if (key === 'screen' || key === 'params') {
+      if (value === undefined) {
         return [];
       }
 
@@ -59,9 +49,9 @@ export function fixCurrentParams(
 
 export function appendQueryAndHash(
   path: string,
-  { '#': hash, ...focusedParams }: Record<string, any>
+  { '#': hash, ...focusedParams }: Record<string, string | string[]>
 ) {
-  const query = queryString.stringify(focusedParams, { sort: false });
+  const query = stringifySearchParams(focusedParams);
 
   if (query) {
     path += `?${query}`;
@@ -117,10 +107,14 @@ export function getPathWithConventionsCollapsed({
 
           return `[...${name}]`;
         } else if (params[name]) {
-          if (Array.isArray(params[name])) {
-            return params[name].join('/');
+          const value = params[name];
+          if (Array.isArray(value)) {
+            if (!shouldEncodeURISegment) {
+              return value.join('/');
+            }
+            return value.map(encodeCatchAllSegment).join('/');
           }
-          return params[name];
+          return value;
         } else if (route.name.startsWith('[') && route.name.endsWith(']')) {
           return '';
         } else if (p === '*not-found') {
@@ -161,7 +155,7 @@ export function getPathWithConventionsCollapsed({
         }
         return '';
       }
-      // Preserve dynamic syntax for rehydration
+      // Preserve dynamic syntax so the path can be parsed back into state
       return shouldEncodeURISegment ? encodeURISegment(p, { preserveBrackets: true }) : p;
     })
     .map((v) => v ?? '')
@@ -180,10 +174,15 @@ function segmentMatchesConvention(segment: string): boolean {
   );
 }
 
+export function encodeCatchAllSegment(value: unknown): string {
+  // Replace unpaired surrogates as URL APIs do.
+  return encodeURISegment(String(value).replace(/[\uD800-\uDFFF]/gu, '\uFFFD'));
+}
+
 function encodeURISegment(str: string, { preserveBrackets = false } = {}) {
   // Valid characters according to
   // https://datatracker.ietf.org/doc/html/rfc3986#section-3.3 (see pchar definition)
-  str = String(str).replace(/[^A-Za-z0-9\-._~!$&'()*+,;=:@]/g, (char) => encodeURIComponent(char));
+  str = String(str).replace(/[^A-Za-z0-9\-._~!$&'()*+,;=:@]/gu, (char) => encodeURIComponent(char));
 
   if (preserveBrackets) {
     // Preserve brackets

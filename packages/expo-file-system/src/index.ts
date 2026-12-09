@@ -1,23 +1,27 @@
 export { Paths } from './Paths';
 export { File } from './File';
+export { FileSlice } from './FileSlice';
 export { Directory } from './Directory';
 export { UploadTask, DownloadTask } from './NetworkTasks';
 
 export {
   DEFAULT_DEBOUNCE_MS,
   type FileCreateOptions,
+  type FileDigestAlgorithm,
   type DirectoryCreateOptions,
   type RelocationOptions,
   type FileHandle,
   type FileInfo,
   type FileCanPreviewOptions,
   type FilePreviewOptions,
+  type FilePreviewCollectionOptions,
   type FileWriteOptions,
   type InfoOptions,
   type PathInfo,
   type DirectoryInfo,
   type DownloadOptions,
   type DownloadProgress,
+  type DownloadResponse,
   FileMode,
   EncodingType,
   UploadType,
